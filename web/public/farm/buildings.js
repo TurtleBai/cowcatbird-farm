@@ -139,14 +139,14 @@ export const TYPES = {
     door: front(0, 6.2),
     spots: {
       w: [
-        front(2.1, 4.1),
+        front(2.2, 5),
         front(-1.6, 4.3),
-        front(3.9, 3.9),
+        front(4, 4.7),
         front(-3.8, 4.9),
         front(0.3, 4.8),
         front(5.5, 1.2),
       ],
-      b: [front(-2.4, 5.9), front(2.5, 5.7), front(0.6, 6.4), front(5, 4.4)],
+      b: [front(-2.4, 5.9), front(2.2, 6.3), front(0.2, 6.3), front(5.1, 4.2)],
     },
     pile: front(5.6, 0.7),
     stack: front(5.9, 2.6),

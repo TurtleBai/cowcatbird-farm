@@ -1,3 +1,5 @@
+import { works } from "./works.js";
+
 /* The big one, for the island where every chat without a project goes: one crooked house with a bit
    of all the other buildings in it. Made the same way as the ones in models.js. */
 export function mixup(K) {
@@ -50,6 +52,8 @@ export function mixup(K) {
       M(box(0.05, r * 1.9, 0.05, 0.01), frame, null, 0, p, x, y, z + 0.05);
     };
 
+  const yard = works(K);
+
   return function (q) {
     const L = [],
       stone = box(0.76, 0.5, 0.5, 0.08),
@@ -57,6 +61,18 @@ export function mixup(K) {
       Z0 = -2.7,
       Z1 = 2.1,
       ZM = (Z0 + Z1) / 2;
+    /* the crane comes first and never leaves */
+    const crane = yard.crane({
+      x: 3.95,
+      z: -0.5,
+      h: 11.2,
+      a: [4.37, 1.42, 1.93],
+      b: [1.32, 3.6, 2.06],
+      stone,
+      color: STONE[0],
+      line: LINE,
+    });
+    L.push(crane.mast);
     /* a castle at the bottom */
     L.push(
       piece((g) => {
@@ -144,36 +160,37 @@ export function mixup(K) {
     }
     L.push(
       piece((g) => {
-        porthole(g, 2.25, 1.35, Z1 + 0.06, 0.4, "#fff", "#8a7a68");
+        porthole(g, 2.4, 1.35, Z1 + 0.06, 0.4, "#fff", "#8a7a68");
       }),
     );
-    /* a shop's striped roof over the round window */
+    /* this corner is still being worked on */
     L.push(
       piece((g) => {
-        const a = G(g, 2.27, 2.2, Z1 + 0.02);
-        a.rotation.x = 0.5;
-        for (let i = 0; i < 6; i++) {
+        for (const [x, y] of [
+          [1.72, 0.72],
+          [2.02, 0.94],
+          [2.86, 2.1],
+          [2.56, 2.32],
+          [2.92, 0.7],
+        ])
+          M(box(0.36, 0.17, 0.08, 0.03), "#d98a63", "#a8623f", 0.014, g, x, y, Z1 + 0.02);
+        yard.scaffold(g, 2.4, Z1 + 0.68, 1.55, 0.56, 0.02, 4.5, [1.7, 3.3]);
+        /* a bucket and a few planks left on it */
+        M(cyl(0.17, 0.14, 0.28, 16), "#4a9bdc", "#1f5a8c", 0.022, g, 2.9, 3.49, Z1 + 0.86);
+        for (let i = 0; i < 3; i++)
           M(
-            box(0.29, 0.07, 0.8, 0.02),
-            i % 2 ? "#fff" : "#ff7fb5",
-            "#b9507f",
-            0.02,
-            a,
-            -0.7 + i * 0.28,
+            box(0.8, 0.07, 0.17, 0.02),
+            PLANK,
+            WDK,
+            0.018,
+            g,
+            2.25,
+            1.79 + i * 0.075,
+            Z1 + 0.86,
             0,
-            0.4,
+            i * 0.12 - 0.1,
           );
-          M(
-            ell(0.14, 0.13, 0.05),
-            i % 2 ? "#fff" : "#ff7fb5",
-            null,
-            0,
-            a,
-            -0.7 + i * 0.28,
-            -0.05,
-            0.8,
-          );
-        }
+        yard.tape(g, 2.4, 2.24, Z1 + 1.0, 1.75);
       }),
     );
     L.push(piece((g) => M(box(6.5, 0.24, 5.2, 0.06), "#d9c9b1", LINE, 0.045, g, 0, 2.8, ZM)));
@@ -206,7 +223,8 @@ export function mixup(K) {
           const y = 0.7 + k * 1.02;
           M(
             cyl(1.05 - k * 0.02, 1.07 - k * 0.02, 1.02, 28),
-            k % 2 ? "#ffd9e8" : "#ffe6f0",
+            /* the painter has not got to the top yet */
+            k > 2 ? "#e9dcc8" : k % 2 ? "#ffd9e8" : "#ffe6f0",
             "#a8567f",
             0.045,
             g,
@@ -214,6 +232,16 @@ export function mixup(K) {
             y,
             TZ,
           );
+          if (k > 2)
+            for (const [a, u] of [
+              [-0.62, -0.2],
+              [-0.36, 0.12],
+              [0.75, -0.05],
+              [0.95, 0.24],
+            ]) {
+              const w = G(g, TX, y + u, TZ, a + k * 0.12);
+              M(box(0.36, 0.17, 0.08, 0.03), "#d98a63", "#a8623f", 0.014, w, 0, 0, 1.01);
+            }
           if (k == 1 || k == 3) {
             const w = G(g, TX, y + 0.1, TZ, k == 1 ? -0.25 : 0.2);
             M(box(0.5, 0.86, 0.12, 0.24), "#fff", "#a8567f", 0.03, w, 0, 0, 1.03);
@@ -243,6 +271,8 @@ export function mixup(K) {
         );
       }),
     );
+    const lift = yard.lift({ x: TX, z: TZ + 1.42, lo: 1.9, hi: 4.1, top: 5.66 });
+    L.push(lift.put);
     const flag = [];
     L.push(
       piece((g) => {
@@ -403,6 +433,7 @@ export function mixup(K) {
           s = G(w, 1.33, 0, 0, PI / 2);
         pane(s, 0, 1.15, 0.03, 0.7, 0.7, "#fff", "#a06a14");
         M(box(3.3, 0.2, 3, 0.05), PLANK, WDK, 0.04, w, 0, 2.3, 0);
+        yard.tape(w, 0, 2.3, 1.52, 3.2);
         for (let i = 0; i < 5; i++)
           for (const z of [-1.38, 1.38])
             M(cyl(0.05, 0.05, 0.46, 8), "#fff", WDK, 0.02, w, -1.5 + i * 0.75, 2.6, z);
@@ -547,6 +578,11 @@ export function mixup(K) {
         return puff;
       }),
     );
+    L.push(
+      piece((g) => {
+        yard.scaffold(g, PX, PZ, 1.5, 1.4, 2.9, 7.5, [4.3, 5.8]);
+      }),
+    );
     /* the sign: somebody is chatting in there */
     const sign = [];
     L.push(
@@ -581,6 +617,9 @@ export function mixup(K) {
     s.tick = () => {
       const t = now(),
         on = s.n >= s.max;
+      crane.tick();
+      lift.tick();
+      yard.blink();
       spin.forEach((f) => (f.rotation.z = on ? -t * 0.6 : 0));
       flag.forEach((f) => (f.rotation.y = Math.sin(t * 2.2) * 0.3));
       sign.forEach((b) => (b.rotation.z = Math.sin(t * 1.3) * 0.035));
