@@ -540,17 +540,23 @@ export function models(K) {
         11,
         three(br, [P[0], W[0], P[2]], LINE),
       ),
-      bm = new T.MeshBasicMaterial({
-        color: "#fff1b8",
+      /* bright at the lamp, gone well before its end, and soft along its sides */
+      bm = new T.ShaderMaterial({
         transparent: true,
-        opacity: 0,
         depthWrite: false,
         side: T.DoubleSide,
+        uniforms: { k: { value: 0 } },
+        vertexShader:
+          "varying float t;varying vec3 n;void main(){t=1.-uv.y;n=normalMatrix*normal;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}",
+        fragmentShader: `varying float t;varying vec3 n;uniform float k;
+void main(){float e=abs(normalize(n).z);gl_FragColor=vec4(1.,.9,.62,k*pow(1.-t,1.5)*smoothstep(0.,.8,e)*smoothstep(0.,.05,t));
+#include <colorspace_fragment>
+}`,
       }),
       beam = G(s.root, 0, Y + 0.85, 0);
     for (const d of [-1, 1]) {
       const m = new T.Mesh(
-        memo("beam", () => new T.CylinderGeometry(0.18, 1.5, 9, 20, 1, true).translate(0, -4.5, 0)),
+        memo("beam", () => new T.CylinderGeometry(0.2, 1.7, 9, 32, 1, true).translate(0, -4.5, 0)),
         bm,
       );
       m.rotation.z = (d * PI) / 2 + 0.05 * d;
@@ -561,7 +567,7 @@ export function models(K) {
     s.halo = [[s.root, 0, Y + 0.85, 0, 5]];
     s.tick = () => {
       beam.visible = s.n >= s.max && dark() > 0.05;
-      bm.opacity = 0.17 * dark();
+      bm.uniforms.k.value = 0.42 * dark();
       beam.rotation.y = now() * 0.5;
     };
     scaf(-1.9, -1.9, 3.2, 4.2, F);

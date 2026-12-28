@@ -448,56 +448,6 @@ export function nature(K) {
     };
   }
 
-  /* the sea: shallow and bright round every island, with foam that breathes */
-  function sea(I, y, uN, uT, glsl) {
-    if (!TH.sea) return null;
-    const L = Object.values(I),
-      A = L.map((q) => new T.Vector4(q.x, q.z, q.R, q.s)),
-      B = L.map(() => new T.Vector4(1, 0.9, 0, 0)),
-      depth = (d) =>
-        d < 1
-          ? 0.96
-          : d < 2.05
-            ? 0.955 - (d - 1) * 0.09
-            : d < 3
-              ? 0.86 - (d - 2.05) * 0.126
-              : Math.max(0.3, 0.74 - (d - 3) * 0.14),
-      m = new T.Mesh(
-        new T.PlaneGeometry(1000, 1000).rotateX(-PI / 2),
-        new T.ShaderMaterial({
-          uniforms: { uN, uT, A: { value: A }, B: { value: B } },
-          vertexShader:
-            "varying vec2 p;void main(){vec4 w=modelMatrix*vec4(position,1.);p=w.xz;gl_Position=projectionMatrix*viewMatrix*w;}",
-          fragmentShader: `varying vec2 p;uniform float uN,uT;uniform vec4 A[${L.length}];uniform vec4 B[${L.length}];
-float h(vec2 q){return fract(sin(dot(q,vec2(12.98,78.23)))*43758.5);}
-float n(vec2 q){vec2 i=floor(q),f=fract(q);f=f*f*(3.-2.*f);return mix(mix(h(i),h(i+vec2(1.,0.)),f.x),mix(h(i+vec2(0.,1.)),h(i+1.),f.x),f.y);}
-void main(){float d=1e3;
-for(int i=0;i<${L.length};i++){vec2 q=p-A[i].xy;float a=atan(q.y,q.x),s=A[i].w,r=A[i].z*B[i].x*B[i].y*(1.+.055*sin(2.*a+s)+.035*sin(3.*a+s*2.1)+.016*sin(5.*a+s));if(B[i].x>.05)d=min(d,length(q)-r);}
-float w=n(p*.55+vec2(uT*.18,-uT*.12))-.5,b=n(p*.14+uT*.03);
-vec3 c=mix(${glsl("#5fd0dd")},${glsl("#3bb0cf")},smoothstep(1.5,9.,d+w*2.5));c=mix(c,${glsl("#2f9cc2")},smoothstep(8.,24.,d+b*6.));
-c=mix(${glsl("#a9ecec")},c,smoothstep(.6,2.6,d+w*1.1));
-float e=.42+.2*sin(uT*.9+p.x*.12)+w*.55,f=1.-smoothstep(e,e+.09,d);
-float g=1.7+.35*sin(uT*.7+1.4)+w*1.1,r2=smoothstep(g-.1,g-.04,d)*(1.-smoothstep(g+.05,g+.12,d))*step(.42,n(p*.9+3.));
-/* short drawn waves out on the open water */
-vec2 q=vec2((p.x-p.y)*.5,(p.x+p.y)*1.25);q.y+=sin(q.x*1.1+uT*.5)*.55;float l=fract(q.y*.5+uT*.03),k=n(vec2(q.x*.42+floor(q.y*.5+uT*.03)*7.3,floor(q.y*.5+uT*.03)*3.1));
-float v=smoothstep(.0,.03,l)*(1.-smoothstep(.07,.1,l))*smoothstep(.66,.7,k)*smoothstep(2.6,4.5,d);
-c=mix(c,${glsl("#e9fdfd")},max(f,max(r2*.7,v*.5)));
-c*=mix(vec3(1.),vec3(.16,.2,.42),uN);c+=uN*v*vec3(.12,.14,.2);gl_FragColor=vec4(c,1.);
-#include <colorspace_fragment>
-}`,
-        }),
-      );
-    m.position.y = y;
-    m.frustumCulled = false;
-    m.renderOrder = -50;
-    return {
-      m,
-      shift: (k, x, z) => A[Object.keys(I).indexOf(k)].setX(x).setY(z),
-      tick() {
-        L.forEach((q, i) => B[i].set(q.grow ? (q.c > 0.05 ? q.c : 0) : 1, depth(q.y - y), 0, 0));
-      },
-    };
-  }
   /* small sailing boats between the islands */
   function boats(at) {
     if (!TH.sea) return [];
@@ -565,5 +515,5 @@ c*=mix(vec3(1.),vec3(.16,.2,.42),uN);c+=uN*v*vec3(.12,.14,.2);gl_FragColor=vec4(
       return g;
     });
   }
-  return { tree: { pine, palm }[TH.tree], finds, make: FINDS, weather, sea, boats };
+  return { tree: { pine, palm }[TH.tree], finds, make: FINDS, weather, boats };
 }

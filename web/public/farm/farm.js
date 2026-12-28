@@ -9,6 +9,7 @@ import { kit, models } from "./models.js";
 import { models2 } from "./models2.js";
 import { editor } from "./edit.js";
 import { nature } from "./nature.js";
+import { ocean } from "./sea.js";
 import { props } from "./props.js";
 import { SLOTS, bridges, place as cellPlace, settle, slotOf } from "./layout.js";
 import { THEMES } from "./themes.js";
@@ -98,8 +99,13 @@ try {
   $("err").style.display = "grid";
   throw e;
 }
+/* shapes live only on the graphics card, so if it is reset the farm starts over; leaving hands everything back */
+cv.addEventListener("webglcontextrestored", () => location.reload());
+addEventListener("pagehide", (e) => {
+  if (!e.persisted) ren.forceContextLoss();
+});
 const LITE = innerWidth < 600;
-ren.setPixelRatio(Math.min(devicePixelRatio, LITE ? 1.5 : 2));
+let sharp = Math.min(devicePixelRatio, LITE ? 1.5 : 2);
 ren.shadowMap.enabled = true;
 ren.shadowMap.autoUpdate = false;
 let fr = 0;
@@ -111,8 +117,7 @@ const hemi = new T.HemisphereLight("#ffffff", "#ffdcb8", 1.55),
   sun = new T.DirectionalLight("#fff3dc", 2);
 sun.position.set(14, 50.4, 29.4);
 sun.castShadow = true;
-sun.shadow.mapSize.set(LITE ? 2048 : 4096, LITE ? 2048 : 4096);
-/* its reach is set once the islands are placed */
+sun.shadow.mapSize.setScalar(LITE ? 1024 : 2048);
 Object.assign(sun.shadow.camera, { near: 1, far: 190 });
 sun.shadow.bias = -0.0006;
 sun.shadow.normalBias = 0.04;
@@ -123,7 +128,16 @@ gm.minFilter = gm.magFilter = T.NearestFilter;
 gm.needsUpdate = true;
 const uN = { value: 0 },
   uF = { value: new T.Vector3() },
-  uT = { value: 0 };
+  uT = { value: 0 },
+  /* 0 up close, 1 with the whole farm in view */
+  uZ = { value: 0 };
+/* a line sits a hair behind its own shape, so parts that touch do not leave slivers of line on each other */
+const behind = (s) => {
+  s.vertexShader = s.vertexShader.replace(
+    "#include <project_vertex>",
+    "#include <project_vertex>\ngl_Position.z+=.0005;",
+  );
+};
 /* outlines dim with the scene at night and warm up near the campfire */
 const BRIGHT = new Set(Object.values(ANIMALS).map((a) => a.c)),
   nightLine = (s, c) => {
@@ -162,7 +176,45 @@ const toon = (o) => {
 };
 const mc = {},
   hc = {},
-  mat = (c) => (mc[c] ??= toon({ color: c, gradientMap: gm }));
+  mat = (c) => (mc[c] ??= inked(toon({ color: c, gradientMap: gm }), c));
+/* Joined shapes carry their colours in their points, so a whole island needs one material and one draw.
+   Kept as square roots: four bytes a point is then enough for the dark tones too. */
+const ink = (m, c, w, to) => {
+  const q = new T.Color(c);
+  m.userData.ink = [q.r, q.g, q.b].map((x) => Math.round(Math.sqrt(x) * 255)).concat(w);
+  m.userData.to = to;
+  return m;
+};
+const unroot = (s) => {
+  s.vertexShader = s.vertexShader.replace(
+    "#include <color_vertex>",
+    "#include <color_vertex>\nvColor.rgb*=vColor.rgb;",
+  );
+};
+const TOON = toon({ gradientMap: gm, vertexColors: true }),
+  toon0 = TOON.onBeforeCompile;
+TOON.onBeforeCompile = (s) => {
+  toon0(s);
+  unroot(s);
+};
+TOON.customProgramCacheKey = () => "toons";
+const HULL = [false, true].map((bright) => {
+  const m = new T.MeshBasicMaterial({ side: T.BackSide, vertexColors: true });
+  m.onBeforeCompile = (s) => {
+    unroot(s);
+    s.vertexShader = s.vertexShader.replace(
+      "#include <begin_vertex>",
+      "#include <begin_vertex>\ntransformed+=normalize(normal)*color.a*.255;",
+    );
+    nightLine(s, bright ? ANIMALS.cow.c : "");
+    behind(s);
+  };
+  m.customProgramCacheKey = () => "hulls" + bright;
+  return m;
+});
+function inked(m, c) {
+  return ink(m, c, 255, () => TOON);
+}
 const hull = (c, w) =>
   (hc[c + w] ??= (() => {
     const m = new T.MeshBasicMaterial({ color: c, side: T.BackSide });
@@ -176,9 +228,10 @@ const hull = (c, w) =>
     m.onBeforeCompile = (s) => {
       f0(s);
       nightLine(s, c);
+      behind(s);
     };
     m.customProgramCacheKey = () => "h" + w + BRIGHT.has(c);
-    return m;
+    return ink(m, c, Math.min(255, Math.round(w * 1000)), () => HULL[+BRIGHT.has(c)]);
   })());
 const hg = new WeakMap(),
   hullGeo = (g) => {
@@ -209,14 +262,21 @@ const box = (w, h, d, r = 0.12) =>
   memo(
     "b" + [w, h, d, r],
     () =>
-      new RoundedBoxGeometry(w, h, d, r < 0.07 ? 1 : 2, Math.min(r, w / 2.01, h / 2.01, d / 2.01)),
+      new RoundedBoxGeometry(w, h, d, r < 0.16 ? 1 : 2, Math.min(r, w / 2.01, h / 2.01, d / 2.01)),
   );
+/* small balls need fewer facets to look round */
 const ell = (a, b, c) =>
-  memo("e" + [a, b, c], () => new T.SphereGeometry(1, 24, 16).scale(a, b, c));
-const cyl = (a, b, h, n = 24) => memo("c" + [a, b, h, n], () => new T.CylinderGeometry(a, b, h, n));
+  memo("e" + [a, b, c], () => {
+    const q = Math.max(a, b, c),
+      n = q < 0.06 ? 8 : q < 0.13 ? 12 : q < 0.3 ? 16 : q < 0.9 ? 24 : 30;
+    return new T.SphereGeometry(1, n, Math.round(n * 0.67)).scale(a, b, c);
+  });
+const cyl = (a, b, h, n = Math.max(a, b) < 0.13 ? 12 : 24) =>
+  memo("c" + [a, b, h, n], () => new T.CylinderGeometry(a, b, h, n));
 const cone = (r, h, sz = 1, n = 20) =>
   memo("k" + [r, h, sz, n], () => new T.ConeGeometry(r, h, n).scale(1, 1, sz));
-const cap = (r, l) => memo("p" + [r, l], () => new T.CapsuleGeometry(r, l, 4, 10));
+const cap = (r, l) =>
+  memo("p" + [r, l], () => new T.CapsuleGeometry(r, l, r < 0.07 ? 3 : 4, r < 0.07 ? 8 : 10));
 /* tubes come out of three.js open at both ends, so each end gets a ball */
 const ends3 = (g, L) => {
   const q = mergeGeometries([
@@ -227,10 +287,18 @@ const ends3 = (g, L) => {
   return q;
 };
 const tube = (pts, r) =>
-  ends3(new T.TubeGeometry(new T.CatmullRomCurve3(pts.map((p) => V(...p))), 24, r, 8), [
-    [pts[0], r],
-    [pts.at(-1), r],
-  ]);
+  ends3(
+    new T.TubeGeometry(
+      new T.CatmullRomCurve3(pts.map((p) => V(...p))),
+      r < 0.06 ? 16 : 24,
+      r,
+      r < 0.06 ? 6 : 8,
+    ),
+    [
+      [pts[0], r],
+      [pts.at(-1), r],
+    ],
+  );
 const G = (p, x = 0, y = 0, z = 0, ry = 0) => {
   const g = new T.Group();
   g.position.set(x, y, z);
@@ -238,6 +306,101 @@ const G = (p, x = 0, y = 0, z = 0, ry = 0) => {
   p?.add(g);
   return g;
 };
+/* a shape as shared points plus an index: a fraction of the size of loose triangles */
+const lean = new WeakMap(),
+  slim = (g) => {
+    let q = lean.get(g);
+    if (q) return q;
+    let k = g;
+    if (!g.index) {
+      k = g.clone();
+      for (const n of Object.keys(k.attributes))
+        if (!["position", "normal", "color"].includes(n)) k.deleteAttribute(n);
+      k = mergeVertices(k, 1e-4);
+    }
+    if (!k.attributes.normal) k.computeVertexNormals();
+    q = {
+      p: k.attributes.position,
+      n: k.attributes.normal,
+      c: g.userData.inked && k.attributes.color,
+      ix: k.index.array,
+    };
+    lean.set(g, q);
+    return q;
+  };
+/* the graphics card has its own copy after the first draw */
+function letGo() {
+  this.array = null;
+}
+/* join everything under root that never moves on its own */
+function bake(root, skip) {
+  root.updateMatrixWorld(true);
+  const inv = root.matrixWorld.clone().invert(),
+    by = new Map(),
+    dead = [];
+  (function walk(o) {
+    if (skip.has(o) || o.isInstancedMesh) return;
+    if (o.isMesh && o.visible) {
+      const mt = o.material.userData.to?.() || o.material,
+        k = mt.uuid + o.castShadow + o.receiveShadow + o.renderOrder;
+      if (!by.has(k)) by.set(k, { o, mt, L: [], np: 0, ni: 0 });
+      const e = by.get(k),
+        g = slim(o.geometry);
+      e.L.push([
+        g,
+        new T.Matrix4().multiplyMatrices(inv, o.matrixWorld),
+        o.material.userData.ink || [255, 255, 255, 255],
+      ]);
+      e.np += g.p.count;
+      e.ni += g.ix.length;
+      dead.push(o);
+    }
+    [...o.children].forEach(walk);
+  })(root);
+  const nm = new T.Matrix3(),
+    w = new T.Vector3();
+  by.forEach(({ o, mt, L, np, ni }) => {
+    const P = new Float32Array(np * 3),
+      N = new Int8Array(np * 4),
+      C = mt.vertexColors ? new Uint8Array(np * 4) : null,
+      X = np > 65535 ? new Uint32Array(ni) : new Uint16Array(ni);
+    let v0 = 0,
+      i0 = 0;
+    for (const [g, m, c] of L) {
+      nm.getNormalMatrix(m);
+      for (let i = 0; i < g.p.count; i++) {
+        const j = v0 + i;
+        w.fromBufferAttribute(g.p, i)
+          .applyMatrix4(m)
+          .toArray(P, j * 3);
+        w.fromBufferAttribute(g.n, i).applyNormalMatrix(nm);
+        N[j * 4] = Math.round(w.x * 127);
+        N[j * 4 + 1] = Math.round(w.y * 127);
+        N[j * 4 + 2] = Math.round(w.z * 127);
+        if (C)
+          if (g.c) for (let q = 0; q < 4; q++) C[j * 4 + q] = g.c.array[i * 4 + q];
+          else C.set(c, j * 4);
+      }
+      for (let i = 0; i < g.ix.length; i++) X[i0 + i] = g.ix[i] + v0;
+      v0 += g.p.count;
+      i0 += g.ix.length;
+    }
+    const g = new T.BufferGeometry();
+    g.setAttribute("position", new T.BufferAttribute(P, 3));
+    g.setAttribute("normal", new T.BufferAttribute(N, 4, true));
+    if (C) g.setAttribute("color", new T.BufferAttribute(C, 4, true));
+    g.setIndex(new T.BufferAttribute(X, 1));
+    g.computeBoundingSphere();
+    g.userData.inked = !!C;
+    for (const q of [...Object.values(g.attributes), g.index]) q.onUpload(letGo);
+    const m = new T.Mesh(g, mt);
+    m.castShadow = o.castShadow;
+    m.receiveShadow = o.receiveShadow;
+    m.renderOrder = o.renderOrder;
+    root.add(m);
+  });
+  dead.forEach((o) => o.removeFromParent());
+}
 const BL = "#00a2f2",
   BD = "#0072b5",
   PK = "#e97fb4",
@@ -249,7 +412,7 @@ const BL = "#00a2f2",
   GR = TH.grass,
   GD = TH.line;
 /* wood that gets thinner along its length */
-const taper = (pts, r0, r1, pw = 1, n = 22, rs = 10) => {
+const taper = (pts, r0, r1, pw = 1, n = r0 < 0.12 ? 14 : 22, rs = r0 < 0.12 ? 7 : 10) => {
   const c = new T.CatmullRomCurve3(pts.map((p) => V(...p))),
     g = new T.TubeGeometry(c, n, 1, rs),
     p = g.attributes.position,
@@ -362,7 +525,6 @@ function leafy(p, blobs, pal, o, ls = 0.42) {
     B.setMatrixAt(i, m);
   });
   A.receiveShadow = true;
-  A.frustumCulled = B.frustumCulled = false;
   p.add(A, B);
 }
 /* island */
@@ -428,14 +590,46 @@ const FAR = Object.values(I).reduce(
     return new T.Vector3((w + u) * sq, 0, (w - u) * sq);
   })(),
   REACH = Math.max(...Object.values(I).map((q) => Math.hypot(q.x - MID.x, q.z - MID.z) + q.R));
-{
-  const c = sun.shadow.camera,
-    e = REACH + 3;
-  Object.assign(c, { left: -e, right: e, top: e * 0.92, bottom: -e * 0.92 });
-  c.updateProjectionMatrix();
-  sun.position.set(MID.x + 19.6, 70.6, MID.z + 41.2);
-  sun.target.position.copy(MID);
-  sc.add(sun.target);
+const SUN = V(19.6, 70.6, 41.2),
+  LZ = SUN.clone().normalize(),
+  LX = V(0, 1, 0).cross(LZ).normalize(),
+  LY = LZ.clone().cross(LX);
+sc.add(sun.target);
+let lightRoom = 1;
+/* The shadow picture covers what is on screen and nothing else, so it can be small and still sharp up close.
+   It moves in whole dots and grows in steps, so edges do not crawl. */
+const lit = V(0, 0, 0),
+  ray0 = V(0, 0, 0);
+function shine() {
+  const e = (REACH + 3) * lightRoom,
+    b = [e, -e, e, -e];
+  ray0.set(0, 0, -1).transformDirection(cam.matrixWorld);
+  for (const x of [cam.left, cam.right])
+    for (const y of [cam.bottom, cam.top])
+      for (const h of [-3.5, 11]) {
+        lit.set(x, y, 0).applyMatrix4(cam.matrixWorld);
+        lit.addScaledVector(ray0, (h - lit.y) / ray0.y).sub(MID);
+        const u = lit.dot(LX),
+          w = lit.dot(LY);
+        b[0] = Math.min(b[0], u);
+        b[1] = Math.max(b[1], u);
+        b[2] = Math.min(b[2], w);
+        b[3] = Math.max(b[3], w);
+      }
+  for (let i = 0; i < 4; i++) b[i] = Math.max(-e, Math.min(e, b[i]));
+  const need = Math.max(24, b[1] - b[0], b[3] - b[2]) / 2,
+    half = Math.min(e, 1.19 ** Math.ceil(Math.log(need) / Math.log(1.19))),
+    dot = (half * 2) / sun.shadow.mapSize.x,
+    c = sun.shadow.camera;
+  if (c.right != half) {
+    Object.assign(c, { left: -half, right: half, top: half, bottom: -half });
+    c.updateProjectionMatrix();
+  }
+  sun.target.position
+    .copy(MID)
+    .addScaledVector(LX, Math.round((b[0] + b[1]) / 2 / dot) * dot)
+    .addScaledVector(LY, Math.round((b[2] + b[3]) / 2 / dot) * dot);
+  sun.position.copy(sun.target.position).add(SUN);
 }
 const rad = (q, a) =>
     q.R *
@@ -2449,6 +2643,7 @@ const KEEP = [
     ["cow", -16.1, 9, 1.6],
     ["cow", -10.2, 10.2, 1.6],
     ["hub", 15, 5.2, 3.9],
+    ["hub", 18.6, 4.4, 1.5],
     ["hub", 8.5, 8.5, 3.7],
   ]
     .filter(([k]) => I[k])
@@ -2535,7 +2730,10 @@ const scatter = (g, cols, L, cast) => {
         k = rad(q, a) - 0.2 - R() * 0.25,
         x = q.x + Math.cos(a) * k,
         z = q.z + Math.sin(a) * k;
-      if (!PTH.some((p) => Math.hypot(x - p[0], z - p[1]) < p[2] + 0.2))
+      if (
+        !PTH.some((p) => Math.hypot(x - p[0], z - p[1]) < p[2] + 0.2) &&
+        !KEEP.some((k) => Math.hypot(x - k[0], z - k[1]) < k[2] * 0.8)
+      )
         L.push([x, q.y + 0.12, z, R() * 6, 0.6 + R() * 0.5, q, 1]);
     }
   });
@@ -2614,7 +2812,8 @@ const scatter = (g, cols, L, cast) => {
     cz = fd.z,
     on = (d) => [ex + cx * d, ez + cz * d];
   strip([on(-1), on(-0.65), on(-0.3)], 1.95, TH.water[0], q.y + 0.184, 0.05);
-  strip([on(-1.5), on(-0.7), on(0.06)], 1.4, TH.water[2], q.y + 0.19, 0.03);
+  /* ends under the falling sheet, and a little narrower, so its edge never shows */
+  strip([on(-1.5), on(-0.8), on(-0.16)], 1.26, TH.water[2], q.y + 0.187, 0.02);
   /* stones on both sides of the lip */
   for (const [d, w, z] of [
     [-0.25, 0.92, 0.3],
@@ -2702,6 +2901,7 @@ const scatter = (g, cols, L, cast) => {
   m.renderOrder = 4;
   m.frustumCulled = false;
   sc.add(m);
+  m.userData.at = [ex + cx * 0.86, ez + cz * 0.86];
   HOMES._fall = m;
 }
 /* little loose islets that bob */
@@ -3083,8 +3283,32 @@ EL.push(
           r: [0, PI / 2, 0],
         })),
       ),
-    ),
+    )
+    .concat({
+      obj: (g) => {
+        M(box(2.9, 0.12, 2.9, 0.04), "#efe3cb", "#a08a66", 0.03, g, 0, 0.1, 0);
+        for (let i = 0; i < 9; i++)
+          if (i % 2)
+            M(
+              box(0.86, 0.03, 0.86, 0.01),
+              "#d3e9f6",
+              null,
+              0,
+              g,
+              ((i % 3) - 1) * 0.92,
+              0.165,
+              (Math.floor(i / 3) - 1) * 0.92,
+            );
+        M(box(1.3, 0.12, 0.5, 0.04), "#dde3e7", BD, 0.03, g, 0.2, 0.06, 1.98);
+      },
+    }),
 );
+const GLASS = new T.MeshBasicMaterial({
+  color: "#c9f0ff",
+  transparent: true,
+  opacity: 0.2,
+  depthWrite: false,
+});
 for (let f = 0; f < 3; f++) {
   const y0 = 0.27 + f * 2.15;
   EL.push(
@@ -3150,6 +3374,19 @@ for (let f = 0; f < 3; f++) {
       },
     ]),
   ]);
+  EL.push(
+    [0, 1].map((side) => ({
+      obj: (g) => {
+        const w = G(g, side ? W2 : 0, y0, side ? 0 : W2, side ? PI / 2 : 0);
+        M(box(3.1, 0.2, 0.26, 0.05), "#ffc93f", OD, 0.035, w, 0, 2.03, 0);
+        for (const x of [-0.52, 0.52])
+          M(box(0.09, 1.95, 0.09, 0.02), "#ffc93f", OD, 0.024, w, x, 1, 0);
+        const p = M(box(2.86, 1.9, 0.03, 0.01), GLASS, null, 0, w, 0, 1, 0);
+        p.castShadow = p.receiveShadow = false;
+        p.renderOrder = 3;
+      },
+    })),
+  );
 }
 const RY = 6.72;
 for (let k = 0; k < 5; k++) {
@@ -3300,39 +3537,41 @@ const CH = 1.95,
   TW2 = ((2 * CH) / 2) * 2 * Math.sin(LEAN) * 1.02,
   LH = CH * Math.cos(LEAN) + 0.09;
 let cn = 0;
+/* the back row goes all the way up, the front one stops two floors earlier */
+const rows = (l) => (l < 2 ? [-0.95, 0.75] : [-0.95]);
 for (let l = 0; l < 4; l++) {
   const m = 4 - l;
   for (let i = 0; i < m; i++) {
     const cx = (i - (m - 1) / 2) * TW2;
     for (const q of [-1, 1]) {
       const k = cn++;
-      CA.push([
-        {
+      CA.push(
+        rows(l).map((z) => ({
           obj: (g) => {
             const c = G(
               g,
               cx + ((q * CH) / 2) * Math.sin(LEAN),
-              0.03 + l * LH + (CH / 2) * Math.cos(LEAN),
-              -0.6,
+              0.13 + l * LH + (CH / 2) * Math.cos(LEAN),
+              z,
             );
             c.rotation.set(0, 0, q * LEAN);
-            cardM(c, q > 0 ? k * 3 + l : k);
+            cardM(c, (q > 0 ? k * 3 + l : k) + (z > 0 ? 2 : 0));
           },
-        },
-      ]);
+        })),
+      );
     }
   }
   for (let i = 0; i < m - 1; i++) {
     const k = cn++;
-    CA.push([
-      {
+    CA.push(
+      rows(l).map((z) => ({
         obj: (g) => {
-          const c = G(g, (i - (m - 2) / 2) * TW2, 0.02 + (l + 1) * LH - 0.05, -0.6);
+          const c = G(g, (i - (m - 2) / 2) * TW2, 0.12 + (l + 1) * LH - 0.05, z);
           c.rotation.z = PI / 2;
           cardM(c, k, TW2 * 0.98);
         },
-      },
-    ]);
+      })),
+    );
   }
 }
 /* story: a castle standing up out of an open book */
@@ -3648,9 +3887,11 @@ RK.push([
     },
   },
 ]);
-/* scaffolding and materials */
+/* scaffolding and materials; the scaffolding comes down once the building stands */
+const SCAFS = new Map();
 const scaf = (x, z, w, h, ry = 0) => {
   const g = G(gr, x, 0.15, z, ry);
+  SCAFS.set(gr, g);
   for (const a of [-w / 2, 0, w / 2])
     for (const b of [-0.45, 0.45]) M(cyl(0.065, 0.065, h, 8), WD, WDD, 0.03, g, a, h / 2, b);
   for (let y = 1.9; y < h; y += 2.1) {
@@ -3752,7 +3993,22 @@ const MAKE = {
       cardM(c, 1, 1.5, 1.05);
       return q;
     });
-    scaf(9.5, -6.2, 5.6, 5.8);
+    {
+      const t = G(q.g, 9.5, 0.15, -4.1);
+      M(cyl(3.75, 3.95, 0.16, 48), "#a8683a", WDD, 0.05, t, 0, 0.06, 0);
+      M(cyl(3.45, 3.45, 0.05, 48), "#3f9d78", null, 0, t, 0, 0.15, 0);
+      M(
+        memo("felt", () => new T.TorusGeometry(3.05, 0.035, 6, 60).rotateX(PI / 2)),
+        "#8fd3b4",
+        null,
+        0,
+        t,
+        0,
+        0.175,
+        0,
+      );
+    }
+    scaf(9.5, -6.5, 5.6, 5.8);
     const g = pal(14.5, -2.4, -0.2);
     for (let i = 0; i < 9; i++) {
       const c = G(g, 0, 0.28 + i * 0.075, 0, (R() - 0.5) * 0.25);
@@ -3897,6 +4153,8 @@ const S = PJ.map((k) => {
 S.forEach((s, j) => {
   s.type = I[PJ[j]].type;
   s.off = true;
+  s.scaf = SCAFS.get(I[PJ[j]].g);
+  s.up = 0;
   {
     const q = I[PJ[j]],
       [cx, cz, cr] = TYPES[q.type].core;
@@ -4039,40 +4297,11 @@ for (const k in HOMES) {
   [H.x, H.z] = W2L(k, H.x, H.z);
   H.y = I[k].y;
 }
-function bake(root, skip) {
-  root.updateMatrixWorld(true);
-  const inv = root.matrixWorld.clone().invert(),
-    by = new Map(),
-    dead = [];
-  (function walk(o) {
-    if (skip.has(o) || o.isInstancedMesh) return;
-    if (o.isMesh && o.visible) {
-      const k = o.material.uuid + o.castShadow + o.receiveShadow + o.renderOrder;
-      let g = o.geometry.clone();
-      for (const n of Object.keys(g.attributes))
-        if (n != "position" && n != "normal") g.deleteAttribute(n);
-      if (g.index) g = g.toNonIndexed();
-      g.applyMatrix4(new T.Matrix4().multiplyMatrices(inv, o.matrixWorld));
-      if (!by.has(k)) by.set(k, { o, L: [] });
-      by.get(k).L.push(g);
-      dead.push(o);
-    }
-    [...o.children].forEach(walk);
-  })(root);
-  by.forEach(({ o, L }) => {
-    const m = new T.Mesh(mergeGeometries(L), o.material);
-    m.castShadow = o.castShadow;
-    m.receiveShadow = o.receiveShadow;
-    m.renderOrder = o.renderOrder;
-    root.add(m);
-    L.forEach((g) => g.dispose());
-  });
-  dead.forEach((o) => o.removeFromParent());
-}
 {
   for (const e of DEC) if (e.g) bake(e.g, new Set());
   for (const k in I) bake(I[k].land, new Set());
   for (const g of ISLT) bake(g, new Set());
+  for (const g of SCAFS.values()) bake(g, new Set());
   const dyn = new Set([
     ...SOFT,
     FALLW,
@@ -4087,6 +4316,7 @@ function bake(root, skip) {
     ...FLM,
     ...SPK,
     ...S.flatMap((s) => s.live || []),
+    ...SCAFS.values(),
     ...S.map((s) => s.root),
     ...S.flatMap((s) => s.fl),
     ...PJ.map((k) => I[k].yard),
@@ -4236,20 +4466,8 @@ function animal(k, boss, zz) {
   /* both eyes in one piece, so a blink is one squash */
   const eyes = (x, y, z, s) => {
     const g = (a.eg = G(h, 0, y, z));
-    for (const q of [-1, 1]) {
-      M(ell(s * 0.82, s, s * 0.5), d, null, 0, g, q * x, 0, 0);
-      M(ell(s * 0.3, s * 0.34, s * 0.2), "#fff", null, 0, g, q * x + s * 0.24, s * 0.36, s * 0.4);
-      M(
-        ell(s * 0.15, s * 0.17, s * 0.12),
-        "#fff",
-        null,
-        0,
-        g,
-        q * x - s * 0.26,
-        -s * 0.3,
-        s * 0.42,
-      );
-    }
+    for (const q of [-1, 1])
+      M(ell(s * 0.78, s * 0.87, s * 0.45), k == "fox" ? "#6b2d16" : c, null, 0, g, q * x, 0, 0);
   };
   const collar = (q, y, z = 0) => {
     M(
@@ -4415,7 +4633,7 @@ function animal(k, boss, zz) {
       0,
       h,
     );
-    eyes(0.24, 1.44, 0.46, 0.105);
+    eyes(0.23, 1.43, 0.465, 0.097);
     a.tl = G(b, 0, 0.45, -0.3);
     M(
       memo("catt", () =>
@@ -4700,7 +4918,7 @@ function animal(k, boss, zz) {
     for (const q of [-1, 1]) dab(h, H, C, [q * 0.8, 0.2, 0.55], 0.24, BLUSH);
     M(cone(0.15, 0.38, 0.75), OR, OD, 0.03, h, 0, 1.31, 0.58, PI / 2 + 0.06);
     M(cone(0.1, 0.24, 0.6), "#ffb347", OD, 0.025, h, 0, 1.215, 0.52, PI / 2 + 0.3);
-    eyes(0.19, 1.46, 0.375, 0.08);
+    eyes(0.19, 1.45, 0.385, 0.075);
     M(
       memo("scf", () => new T.TorusGeometry(0.31, 0.075, 8, 28).rotateX(PI / 2)),
       c,
@@ -6040,6 +6258,9 @@ const tg = MID.clone(),
     pT.z += (MID.z - pT.z) * k;
   };
 function size() {
+  const dots = W.clientWidth * W.clientHeight,
+    most = Math.sqrt(4.6e6 / Math.max(1, dots));
+  ren.setPixelRatio(Math.max(0.75, Math.min(sharp, most)));
   ren.setSize(W.clientWidth, W.clientHeight, false);
   if (atWhole && !home) zT = wide();
 }
@@ -6066,6 +6287,7 @@ function camera() {
   cam.lookAt(tg);
   cam.updateProjectionMatrix();
   cam.updateMatrixWorld();
+  shine();
 }
 const move = (dx, dy) => {
   ret = null;
@@ -6925,7 +7147,23 @@ void main(){vec3 d=mix(${glsl(TH.sky[1])},${glsl(TH.sky[0])},smoothstep(0.,.9,u.
 sky.frustumCulled = false;
 sky.renderOrder = -100;
 sc.add(sky);
-const WATER = NAT.sea(I, SEA, uN, uT, glsl),
+const SEAS = TH.sea && ocean({ T, M, G, ell, cone, memo, cvs, bake, PI, sc, uN, uT, uF, uZ, glsl }),
+  WATER =
+    SEAS &&
+    SEAS.water(
+      I,
+      SEA,
+      FALLW.userData.at,
+      ISLT.map((g, i) => [g.position.x, g.position.z, 7 * g.scale.x, i * 2.3]),
+    ),
+  LIFE =
+    SEAS &&
+    SEAS.life(
+      I,
+      { l: FAR.l - 4, r: FAR.r + 4, t: -FAR.t / 0.58 + 6, b: -FAR.d / 0.58 + 3 },
+      SEA,
+      BRG.map((b) => [(b.A.x + b.B.x) / 2, (b.A.z + b.B.z) / 2]),
+    ),
   AIR = NAT.weather(leafG);
 if (WATER) sc.add(WATER.m);
 if (AIR) sc.add(AIR.m);
@@ -6936,18 +7174,22 @@ const ED = editor({
   W,
   cv,
   cam,
-  sun,
   cvs,
   flat: TH.sea ? 0.35 : 1,
   stay: [sky, WATER?.m, FALLW],
+  light: (k) => (lightRoom = k),
   water: WATER?.shift,
   name: (k) => OFF[k],
   start() {
+    WATER?.islets(false);
     whole();
     atWhole = false;
     zT = wide() * 1.32;
   },
-  stop: whole,
+  stop() {
+    WATER?.islets(true);
+    whole();
+  },
   save(slots, mine) {
     for (const k in slots) (MAP.homes[k] || MAP.projects[PID[PJ.indexOf(k)]]).slot = slots[k];
     MAP.mine = mine;
@@ -7124,6 +7366,12 @@ function sim(dt) {
   grow(Math.min(1, dt * (S.some((s) => s.rp) ? 5 : 1.6)));
   S.forEach((s) => {
     s.tick?.(dt);
+    if (s.scaf) {
+      const to = s.n < s.max ? 1 : 0;
+      s.up = dt ? s.up + Math.max(-dt * 1.2, Math.min(dt * 1.2, to - s.up)) : to;
+      s.scaf.visible = s.up > 0.01;
+      s.scaf.scale.y = Math.max(0.01, s.up * s.up * (3 - 2 * s.up));
+    }
     s.hl.forEach((h) => (h.visible = s.n > s.max * 0.8 || s.type == "tower"));
   });
   cp.forEach((c, i) => {
@@ -7194,7 +7442,9 @@ function sim(dt) {
     );
     g.rotation.set(Math.sin(time * 0.9 + i) * 0.05, -a - PI, Math.sin(time * 1.2 + i * 2) * 0.05);
   });
+  uZ.value = Math.max(0, Math.min(1, (zoom - 16) / 34));
   WATER?.tick();
+  LIFE?.tick(time, night);
   uT.value = time;
 }
 const still = matchMedia("(prefers-reduced-motion:reduce)").matches;
@@ -7354,7 +7604,6 @@ let QL = 0,
   qa = 0,
   qn = 0;
 grow(1);
-const dpr0 = ren.getPixelRatio();
 /* slow device: drop sharpness first, then shadow refresh rate */
 function tune(ms) {
   if (ms > 250) return;
@@ -7364,7 +7613,7 @@ function tune(ms) {
   qa = qn = 0;
   if (m > 30 && QL < 3) {
     QL++;
-    ren.setPixelRatio(QL == 1 ? Math.min(1.25, dpr0) : QL == 2 ? 1 : 0.8);
+    sharp = QL == 1 ? Math.min(1.25, sharp) : QL == 2 ? 1 : 0.8;
     size();
   }
 }
@@ -7645,6 +7894,7 @@ if (farm.demo)
     ren,
     cam,
     ED,
+    LIFE,
     T,
     sc,
     I,
@@ -7671,6 +7921,9 @@ if (farm.demo)
       sx = 0;
       sy = 0;
       camera();
+    },
+    at(t) {
+      time = t;
     },
     night(v) {
       if (nT > 0.5 != v) $("bn").click();

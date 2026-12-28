@@ -1,5 +1,5 @@
 // Builds the screen for the T3 Code version on this computer, into the folder cowcatbird-ui.
-// node build.mjs [version]
+// node build.mjs [version] [--keep]   --keep leaves the building parts for a faster next build
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -49,7 +49,7 @@ function installed() {
   }
 }
 
-const version = process.argv[2] ?? installed();
+const version = process.argv.slice(2).find((word) => !word.startsWith("--")) ?? installed();
 if (!version) stop("Could not find T3 Code on this computer. Give its version yourself: node build.mjs 0.1.18");
 if (!/^\d+\.\d+\.\d+[\w.-]*$/.test(version)) stop(`"${version}" is not a version.`);
 
@@ -96,4 +96,11 @@ for (const file of [...fresh.filter((name) => name !== "index.html"), "index.htm
   fs.copyFileSync(path.join(dist, file), path.join(out, file));
 }
 for (const file of files(out)) if (!fresh.includes(file)) fs.rmSync(path.join(out, file));
+// Only the finished screen is needed from here on; the rest is a few gigabytes and is fetched again next time.
+if (!process.argv.includes("--keep"))
+  try {
+    fs.rmSync(repo, { recursive: true, force: true, maxRetries: 3 });
+  } catch {
+    console.log(`Could not clear ${repo}. You can delete it yourself.`);
+  }
 console.log(`\nDone. In T3 Code: View, Use Custom Frontend, and pick this folder:\n${out}`);

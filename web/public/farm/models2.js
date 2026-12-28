@@ -620,7 +620,7 @@ export function models2(K) {
   function dino(q) {
     const L = [],
       LINE = "#2f6b3f",
-      C = ["#8ed081", "#7fc573"],
+      C = ["#8ed081", "#8ed081"],
       SP = "#ff9600",
       SK = "#a85400",
       head = [],
@@ -661,10 +661,25 @@ export function models2(K) {
         piece((g) => {
           const u0 = -1 + (2 * i) / N,
             u1 = u0 + 2 / N,
-            P = [[0, u0]];
+            P = [];
           for (let j = 0; j <= 4; j++)
             P.push([bw(u0 + ((u1 - u0) * j) / 4), u0 + ((u1 - u0) * j) / 4]);
-          P.push([0, u1]);
+          /* the cut end, tucked in so it leaves no ring behind */
+          M(
+            memo("dcut" + i, () =>
+              new T.CircleGeometry(1, 32)
+                .rotateY(PI / 2)
+                .scale(1, 1.36, 1.24)
+                .scale(1, 0.99, 0.99),
+            ),
+            "#b9e6a8",
+            null,
+            0,
+            g,
+            u1 * 2.15 - 0.01,
+            2.55,
+            0,
+          ).scale.set(1, bw(u1) + 0.001, bw(u1) + 0.001);
           M(
             memo("dbod" + i, () =>
               new T.LatheGeometry(
@@ -702,16 +717,55 @@ export function models2(K) {
         }
       }),
     );
-    const neck = [
-      [1.75, 3.15, 0.86],
-      [2.1, 3.85, 0.74],
-      [2.32, 4.6, 0.64],
-      [2.42, 5.35, 0.56],
-      [2.44, 6.05, 0.5],
-    ];
-    neck.forEach(([x, y, r], i) =>
-      L.push(piece((g) => M(ell(r, r * 0.92, r * 0.94), C[i % 2], LINE, 0.045, g, x, y, 0))),
-    );
+    /* one smooth neck, put up in five lengths */
+    const NC = new T.CatmullRomCurve3(
+        [
+          [1.35, 2.75],
+          [1.95, 3.6],
+          [2.28, 4.55],
+          [2.42, 5.5],
+          [2.46, 6.6],
+        ].map(([x, y]) => new T.Vector3(x, y, 0)),
+      ),
+      nr = (u) => 1.02 - 0.72 * u + 0.24 * u * u;
+    for (let i = 0; i < 5; i++)
+      L.push(
+        piece((g) =>
+          M(
+            memo("dneck" + i, () => {
+              const P = [],
+                X = [],
+                n = 24,
+                m = 5,
+                o = new T.Vector3(),
+                t = new T.Vector3();
+              for (let j = 0; j <= m; j++) {
+                const u = (i + j / m) / 5;
+                NC.getPoint(u, o);
+                NC.getTangent(u, t);
+                for (let k = 0; k <= n; k++) {
+                  const a = (k / n) * PI * 2,
+                    c = Math.cos(a) * nr(u);
+                  P.push(o.x - t.y * c, o.y + t.x * c, Math.sin(a) * nr(u) * 0.96);
+                  if (k < n && j < m) {
+                    const q = j * (n + 1) + k;
+                    X.push(q, q + 1, q + n + 1, q + 1, q + n + 2, q + n + 1);
+                  }
+                }
+              }
+              const e = new T.BufferGeometry();
+              e.setAttribute("position", new T.Float32BufferAttribute(P, 3));
+              e.setIndex(X);
+              e.computeVertexNormals();
+              return e;
+            }),
+            C[0],
+            LINE,
+            0.045,
+            g,
+          ),
+        ),
+      );
     const hd = (f) =>
       piece((g) => {
         const h = G(g, 2.46, 6.45, 0);
@@ -770,27 +824,41 @@ export function models2(K) {
       flat(
         "dpl",
         [
-          [-0.36, 0],
-          [-0.3, 0.42],
-          [0, 0.78],
-          [0.3, 0.42],
-          [0.36, 0],
+          [-0.2, -0.1],
+          [-0.4, 0.34],
+          [0, 0.9],
+          [0.4, 0.34],
+          [0.2, -0.1],
         ],
-        0.12,
-        0.05,
+        0.16,
+        0.06,
       );
     [
-      [2.0, 5.2, 0.62, 1.15],
-      [1.65, 4.3, 0.76, 1],
-      [1.05, 3.65, 0.96, 0.55],
-      [0.3, 3.86, 1.1, 0.15],
-      [-0.5, 3.82, 1.1, -0.2],
-      [-1.25, 3.5, 1, -0.5],
-      [-2.0, 3.02, 0.8, -0.72],
-      [-2.62, 2.5, 0.62, -0.8],
-    ].forEach(([x, y, s, r]) =>
+      [1.86, 5.35, 0.6, 1.3],
+      [1.6, 4.45, 0.76, 1.15],
+      [1.12, 3.68, 0.92, 0.75],
+      [0.32, 3.84, 1.12, 0.1],
+      [-0.58, 3.78, 1.12, -0.16],
+      [-1.42, 3.4, 0.98, -0.5],
+      [-2.1, 2.98, 0.76, -0.66],
+      [-2.66, 2.46, 0.58, -0.72],
+    ].forEach(([x, y, s, r], i) =>
       L.push(
-        piece((g) => M(plate(), SP, SK, 0.045 / s, g, x, y, 0, 0, 0, -r * -1).scale.setScalar(s)),
+        piece((g) =>
+          M(
+            plate(),
+            i % 2 ? "#ffb23e" : SP,
+            SK,
+            0.045 / s,
+            g,
+            x,
+            y,
+            0,
+            0,
+            0,
+            -r * -1,
+          ).scale.setScalar(s),
+        ),
       ),
     );
     const s = site(
@@ -1776,18 +1844,35 @@ export function models2(K) {
         );
     }
     L.push(
-      piece((g) =>
-        M(
-          memo("cap4", () => new T.ConeGeometry(0.62, 0.8, 4).rotateY(PI / 4).toNonIndexed()),
-          "#ffd23f",
-          "#a05a00",
-          0.045,
-          g,
-          0,
-          0.1 + N * 0.56 + 0.38,
-          0,
-        ),
-      ),
+      piece((g) => {
+        [0, 1].map((k) =>
+          M(
+            /* a lit pair of sides and a shaded pair */
+            memo("cap4" + k, () => {
+              const c = new T.ConeGeometry(0.74, 1.05, 4, 1, true).rotateY(PI / 4).toNonIndexed(),
+                P = c.attributes.position.array,
+                n = P.length / 4,
+                g = new T.BufferGeometry();
+              g.setAttribute(
+                "position",
+                new T.Float32BufferAttribute(
+                  [...P.slice(k * n, (k + 1) * n), ...P.slice((k + 2) * n, (k + 3) * n)],
+                  3,
+                ),
+              );
+              g.computeVertexNormals();
+              return g;
+            }),
+            k ? "#f2ac1f" : "#ffdc55",
+            "#a05a00",
+            0.045,
+            g,
+            0,
+            0.1 + N * 0.56 + 0.5,
+            0,
+          ),
+        );
+      }),
     );
     const fire = [];
     for (const x of [-1, 1])

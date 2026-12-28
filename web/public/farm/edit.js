@@ -11,7 +11,7 @@ export function editor({
   W,
   cv,
   cam,
-  sun,
+  light,
   flat,
   water,
   name,
@@ -103,19 +103,12 @@ export function editor({
       }),
     };
     sc.add(plank);
-    const c = sun.shadow.camera;
-    on.light = [c.left, c.right, c.top, c.bottom];
-    light(on.light.map((v) => v * 1.4));
+    light(1.4);
     W.classList.add("edit");
     start();
   }
-  function light([l, r, t, b]) {
-    const c = sun.shadow.camera;
-    Object.assign(c, { left: l, right: r, top: t, bottom: b });
-    c.updateProjectionMatrix();
-  }
   function shut() {
-    light(on.light);
+    light(1);
     on.pads.forEach((m) => (m.removeFromParent(), m.material.dispose()));
     plank.removeFromParent();
     W.classList.remove("edit");
