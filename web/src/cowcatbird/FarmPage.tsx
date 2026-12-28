@@ -3,7 +3,7 @@ import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchem
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { useNavigate } from "@tanstack/react-router";
 import { msg, useMessages } from "gt-react";
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
 
 import { SidebarInset } from "../components/ui/sidebar";
 import { toastManager } from "../components/ui/toast";
@@ -24,36 +24,15 @@ import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { revealThreadPopout } from "../threadPopoutStore";
 import { buildThreadRouteParams } from "../threadRoutes";
 import { FARM_NAME } from "./CowcatbirdMark";
-import { loadCrew, pickAnimal, readPicked, type Animal, type Crew } from "./animals";
-import { farmState, parseAgentId, type FarmState } from "./farmState";
+import { loadCrew, pickAnimal, readPicked, type Crew } from "./animals";
+import { showFarm, type FarmBridge, type FarmHost } from "./farmHost";
+import { farmState, parseAgentId } from "./farmState";
 import { setFarmShare, useFarmView, type FarmPlace } from "./farmView";
 import { openFarmWindow } from "./farmWindow";
 import { ProjectIcons, type FarmIcons } from "./ProjectIcons";
 
 const PUSH_EVERY_MS = 1_000;
 const REFRESH_EVERY_MS = 30_000;
-
-type FarmFeed = FarmState &
-  FarmIcons & { readonly chat: string | null; readonly homes: Crew["homes"] };
-
-/** What public/farm/index.html reads off its own frame element. */
-interface FarmBridge {
-  on: (listener: (state: FarmFeed) => void) => void;
-  open: (id: string) => void;
-  /** Starts a chat in a project, given as "environment/project". */
-  start: (projectId: string) => void;
-  stop: (id: string) => void;
-  /** Moves a finished chat out of the way, like T3's own "Settle". */
-  settle: (id: string) => void;
-  archive: (id: string) => void;
-  /** Closes the chat next to the farm, or gives it the whole window. */
-  closeChat: () => void;
-  fullChat: () => void;
-  pick: (environmentId: string, animal: Animal) => void;
-  connect: () => void;
-  /** Absent in the pop-out itself. */
-  popOut?: () => void;
-}
 
 // Outlives the page, so an offline computer keeps its "since" time after a visit to a chat.
 const offlineSince = new Map<string, number>();
@@ -156,7 +135,8 @@ function FarmFrame({
     reportFailure: false,
   });
   const { snapshots } = useArchivedThreadSnapshots(useConnectedEnvironmentIds());
-  const listener = useRef<((state: FarmFeed) => void) | null>(null);
+  const slot = useRef<HTMLDivElement>(null);
+  const host = useRef<FarmHost | null>(null);
   const icons = useRef<FarmIcons>({ icons: {}, tile: "" });
 
   const pushNow = useRef<(() => void) | null>(null);
@@ -175,7 +155,7 @@ function FarmFrame({
     const push = () => {
       // Without the agreed animals it would ask about computers it already knows.
       if (!crew.current) return;
-      listener.current?.({
+      host.current?.send({
         ...icons.current,
         chat: chatNow.current,
         homes: crew.current.homes,
@@ -219,14 +199,21 @@ function FarmFrame({
     };
   }, [snapshots]);
 
-  const attach = (frame: HTMLIFrameElement | null) => {
-    if (!frame) return;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- puts the farm's frame, which outlives this component, in place and hands it back on unmount
+  useLayoutEffect(() => {
+    if (!slot.current) return;
+    const shown = showFarm(slot.current, { onReady: () => pushNow.current?.() });
+    host.current = shown;
+    return () => {
+      host.current = null;
+      shown.release();
+    };
+  }, []);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the farm's buttons live in its frame, so they are handed this render's actions
+  useLayoutEffect(() => {
     const failed = (title: string) => toastManager.add({ type: "error", title });
     const bridge: FarmBridge = {
-      on: (next) => {
-        listener.current = next;
-        pushNow.current?.();
-      },
       open: (id) => {
         const ref = threadRefOf(id);
         if (beside !== undefined) useFarmView.setState({ besideThreadId: ref.threadId });
@@ -283,8 +270,8 @@ function FarmFrame({
       },
       ...(detached ? {} : { popOut: () => openFarmWindow(m) }),
     };
-    Object.assign(frame, { farm: bridge });
-  };
+    host.current?.use(bridge);
+  });
 
   return (
     <>
@@ -294,17 +281,11 @@ function FarmFrame({
           pushNow.current?.();
         }}
       />
-      {/* oxlint-disable-next-line react/iframe-missing-sandbox -- our own page, which reads its data off this element */}
-      <iframe
-        ref={attach}
-        title={FARM_NAME}
-        src="/farm/index.html"
-        className="min-h-0 w-full flex-1 border-0"
+      <div
+        ref={slot}
+        className="min-h-0 w-full flex-1"
         // The pop-out can draw before its copy of the app's styles has loaded.
-        style={detached ? { flex: 1, minHeight: 0, width: "100%", border: 0 } : undefined}
-        onLoad={(event) => {
-          if (!detached) forwardShortcuts(event.currentTarget);
-        }}
+        style={detached ? { flex: 1, minHeight: 0, width: "100%" } : undefined}
       />
     </>
   );
@@ -317,26 +298,3 @@ function threadRefOf(id: string): ScopedThreadRef {
     threadId: ThreadId.make(threadId),
   };
 }
-
-/** Keys pressed inside the frame never reach T3, so its shortcuts are passed up. */
-function forwardShortcuts(frame: HTMLIFrameElement) {
-  frame.contentWindow?.addEventListener("keydown", (event) => {
-    if (!event.ctrlKey && !event.metaKey && !event.altKey && !/^F\d+$/.test(event.key)) return;
-    const copy = new KeyboardEvent("keydown", {
-      ...keyInit(event),
-      bubbles: true,
-      cancelable: true,
-    });
-    if (!document.body.dispatchEvent(copy)) event.preventDefault();
-  });
-}
-
-const keyInit = ({ key, code, ctrlKey, metaKey, altKey, shiftKey, repeat }: KeyboardEvent) => ({
-  key,
-  code,
-  ctrlKey,
-  metaKey,
-  altKey,
-  shiftKey,
-  repeat,
-});

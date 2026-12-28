@@ -1,7 +1,6 @@
 /* T3 hands this frame its live data; see src/cowcatbird/FarmPage.tsx. Opened by itself, it shows a made-up farm. */
 import * as T from "three";
-import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
-import { mergeVertices, mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
+import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { ANIMALS, KINDS } from "./animals.js";
 import { TYPES } from "./buildings.js";
 import { homes } from "./homes.js";
@@ -13,6 +12,7 @@ import { editor } from "./edit.js";
 import { nature } from "./nature.js";
 import { ocean } from "./sea.js";
 import { props } from "./props.js";
+import { softBox, weld } from "./shapes.js";
 import { SLOTS, bridges, place as cellPlace, settle, slotOf } from "./layout.js";
 import { THEMES } from "./themes.js";
 
@@ -31,19 +31,29 @@ const keep = {
     } catch {}
   },
 };
-/* the whole land is laid out from the first news, so wait for that; a farm with no projects yet still gets built */
-let onNews = null;
-const news0 = await new Promise((done) => {
-  let got = null;
-  const wait = setTimeout(() => done(got ?? { machines: [], projects: [], agents: [] }), 6000);
-  farm.on((d) => {
-    if (onNews) return onNews(d);
-    got = d;
-    if (!d.projects.length || !d.machines.length) return;
-    clearTimeout(wait);
-    done(d);
-  });
+/* The whole land is laid out from the first news. T3 can take a while to have any, so until then the
+   farm stands as it was last time, without its animals. The very first time there is nothing to go by
+   and it waits; a farm with no projects yet still gets built. */
+let onNews = null,
+  got = null,
+  arrived = null;
+const whole0 = (d) => d?.projects?.length > 0 && d.machines?.length > 0;
+farm.on((d) => {
+  if (onNews) return onNews(d);
+  got = d;
+  if (whole0(d)) arrived?.();
 });
+const before = keep.get("last", null);
+if (!whole0(got) && !whole0(before))
+  await new Promise((done) => {
+    arrived = done;
+    setTimeout(done, 6000);
+  });
+const news0 = whole0(got)
+  ? got
+  : whole0(before)
+    ? { ...before, agents: [], old: true }
+    : (got ?? { machines: [], projects: [], agents: [] });
 /* the map: who lives where, kept between visits so nothing ever moves around */
 const MOST = 16,
   MAP = keep.get("map", { homes: {}, projects: {} }),
@@ -115,6 +125,8 @@ addEventListener("pagehide", (e) => {
 });
 const LITE = innerWidth < 600;
 let sharp = Math.min(devicePixelRatio, LITE ? 1.5 : 2);
+/* asking whether each program came out right makes the page wait for it */
+ren.debug.checkShaderErrors = !!farm.demo;
 ren.shadowMap.enabled = true;
 ren.shadowMap.autoUpdate = false;
 let fr = 0;
@@ -228,10 +240,13 @@ const hull = (c, w) =>
   (hc[c + w] ??= (() => {
     const m = new T.MeshBasicMaterial({ color: c, side: T.BackSide });
     m.onBeforeCompile = (s) => {
-      s.vertexShader = s.vertexShader.replace(
-        "#include <begin_vertex>",
-        `#include <begin_vertex>\ntransformed+=normalize(normal)*${w.toFixed(4)};`,
-      );
+      s.uniforms.uW = { value: w };
+      s.vertexShader =
+        "uniform float uW;\n" +
+        s.vertexShader.replace(
+          "#include <begin_vertex>",
+          "#include <begin_vertex>\ntransformed+=normalize(normal)*uW;",
+        );
     };
     const f0 = m.onBeforeCompile;
     m.onBeforeCompile = (s) => {
@@ -239,16 +254,17 @@ const hull = (c, w) =>
       nightLine(s, c);
       behind(s);
     };
-    m.customProgramCacheKey = () => "h" + w + BRIGHT.has(c);
+    m.customProgramCacheKey = () => "h" + BRIGHT.has(c);
     return ink(m, c, Math.min(255, Math.round(w * 1000)), () => HULL[+BRIGHT.has(c)]);
   })());
 const hg = new WeakMap(),
   hullGeo = (g) => {
     if (!hg.has(g)) {
-      const k = g.clone();
-      k.deleteAttribute("normal");
-      k.deleteAttribute("uv");
-      const m = mergeVertices(k, 1e-3);
+      const m = weld(
+        g,
+        Object.keys(g.attributes).filter((n) => n != "normal" && n != "uv"),
+        1e-3,
+      );
       m.computeVertexNormals();
       hg.set(g, m);
     }
@@ -268,10 +284,8 @@ const FALL = [];
 const gc = {},
   memo = (k, f) => (gc[k] ??= f());
 const box = (w, h, d, r = 0.12) =>
-  memo(
-    "b" + [w, h, d, r],
-    () =>
-      new RoundedBoxGeometry(w, h, d, r < 0.16 ? 1 : 2, Math.min(r, w / 2.01, h / 2.01, d / 2.01)),
+  memo("b" + [w, h, d, r], () =>
+    softBox(w, h, d, r < 0.16 ? 1 : 2, Math.min(r, w / 2.01, h / 2.01, d / 2.01)),
   );
 /* small balls need fewer facets to look round */
 const ell = (a, b, c) =>
@@ -295,19 +309,17 @@ const ends3 = (g, L) => {
   g.dispose();
   return q;
 };
+/* three.js measures a curve in 200 steps; short bits of wood and rope need far fewer */
+const curve = (pts) => {
+  const c = new T.CatmullRomCurve3(pts.map((p) => V(...p)));
+  c.arcLengthDivisions = 50;
+  return c;
+};
 const tube = (pts, r) =>
-  ends3(
-    new T.TubeGeometry(
-      new T.CatmullRomCurve3(pts.map((p) => V(...p))),
-      r < 0.06 ? 16 : 24,
-      r,
-      r < 0.06 ? 6 : 8,
-    ),
-    [
-      [pts[0], r],
-      [pts.at(-1), r],
-    ],
-  );
+  ends3(new T.TubeGeometry(curve(pts), r < 0.06 ? 16 : 24, r, r < 0.06 ? 6 : 8), [
+    [pts[0], r],
+    [pts.at(-1), r],
+  ]);
 const G = (p, x = 0, y = 0, z = 0, ry = 0) => {
   const g = new T.Group();
   g.position.set(x, y, z);
@@ -321,12 +333,12 @@ const lean = new WeakMap(),
     let q = lean.get(g);
     if (q) return q;
     let k = g;
-    if (!g.index) {
-      k = g.clone();
-      for (const n of Object.keys(k.attributes))
-        if (!["position", "normal", "color"].includes(n)) k.deleteAttribute(n);
-      k = mergeVertices(k, 1e-4);
-    }
+    if (!g.index)
+      k = weld(
+        g,
+        Object.keys(g.attributes).filter((n) => ["position", "normal", "color"].includes(n)),
+        1e-4,
+      );
     if (!k.attributes.normal) k.computeVertexNormals();
     q = {
       p: k.attributes.position,
@@ -366,8 +378,7 @@ function bake(root, skip) {
     }
     [...o.children].forEach(walk);
   })(root);
-  const nm = new T.Matrix3(),
-    w = new T.Vector3();
+  const nm = new T.Matrix3();
   by.forEach(({ o, mt, L, np, ni }) => {
     const P = new Float32Array(np * 3),
       N = new Int8Array(np * 4),
@@ -376,20 +387,35 @@ function bake(root, skip) {
     let v0 = 0,
       i0 = 0;
     for (const [g, m, c] of L) {
-      nm.getNormalMatrix(m);
+      /* written out by hand: this runs for every point of every shape */
+      const a = m.elements,
+        b = nm.getNormalMatrix(m).elements,
+        p = g.p.array,
+        n = g.n.array,
+        ps = g.p.itemSize,
+        ns = g.n.itemSize;
       for (let i = 0; i < g.p.count; i++) {
-        const j = v0 + i;
-        w.fromBufferAttribute(g.p, i)
-          .applyMatrix4(m)
-          .toArray(P, j * 3);
-        w.fromBufferAttribute(g.n, i).applyNormalMatrix(nm);
-        N[j * 4] = Math.round(w.x * 127);
-        N[j * 4 + 1] = Math.round(w.y * 127);
-        N[j * 4 + 2] = Math.round(w.z * 127);
-        if (C)
-          if (g.c) for (let q = 0; q < 4; q++) C[j * 4 + q] = g.c.array[i * 4 + q];
-          else C.set(c, j * 4);
+        const j = v0 + i,
+          x = p[i * ps],
+          y = p[i * ps + 1],
+          z = p[i * ps + 2],
+          u = n[i * ns],
+          v = n[i * ns + 1],
+          t = n[i * ns + 2],
+          e = b[0] * u + b[3] * v + b[6] * t,
+          f = b[1] * u + b[4] * v + b[7] * t,
+          h = b[2] * u + b[5] * v + b[8] * t,
+          l = 127 / (Math.sqrt(e * e + f * f + h * h) || 1);
+        P[j * 3] = a[0] * x + a[4] * y + a[8] * z + a[12];
+        P[j * 3 + 1] = a[1] * x + a[5] * y + a[9] * z + a[13];
+        P[j * 3 + 2] = a[2] * x + a[6] * y + a[10] * z + a[14];
+        N[j * 4] = Math.round(e * l);
+        N[j * 4 + 1] = Math.round(f * l);
+        N[j * 4 + 2] = Math.round(h * l);
       }
+      if (C)
+        if (g.c) C.set(g.c.array.subarray(0, g.p.count * 4), v0 * 4);
+        else for (let j = v0 * 4, e = j + g.p.count * 4; j < e; j++) C[j] = c[j & 3];
       for (let i = 0; i < g.ix.length; i++) X[i0 + i] = g.ix[i] + v0;
       v0 += g.p.count;
       i0 += g.ix.length;
@@ -422,7 +448,7 @@ const BL = "#00a2f2",
   GD = TH.line;
 /* wood that gets thinner along its length */
 const taper = (pts, r0, r1, pw = 1, n = r0 < 0.12 ? 14 : 22, rs = r0 < 0.12 ? 7 : 10) => {
-  const c = new T.CatmullRomCurve3(pts.map((p) => V(...p))),
+  const c = curve(pts),
     g = new T.TubeGeometry(c, n, 1, rs),
     p = g.attributes.position,
     o = V(0, 0, 0);
@@ -446,22 +472,23 @@ const sil = (c, w, push) =>
   (hc["s" + c + w] ??= (() => {
     const m = new T.MeshBasicMaterial({ color: c, side: T.BackSide });
     m.onBeforeCompile = (s) => {
-      s.vertexShader = s.vertexShader
-        .replace(
-          "#include <begin_vertex>",
-          `#include <begin_vertex>\ntransformed+=normalize(normal)*${w.toFixed(4)};`,
-        )
-        .replace(
-          "#include <project_vertex>",
-          `#include <project_vertex>\ngl_Position.z+=${push.toFixed(4)};`,
-        );
+      s.uniforms.uW = { value: w };
+      s.uniforms.uP = { value: push };
+      s.vertexShader =
+        "uniform float uW;uniform float uP;\n" +
+        s.vertexShader
+          .replace(
+            "#include <begin_vertex>",
+            "#include <begin_vertex>\ntransformed+=normalize(normal)*uW;",
+          )
+          .replace("#include <project_vertex>", "#include <project_vertex>\ngl_Position.z+=uP;");
     };
     const f0 = m.onBeforeCompile;
     m.onBeforeCompile = (s) => {
       f0(s);
       nightLine(s, c);
     };
-    m.customProgramCacheKey = () => "s" + w + push + (c == BL || c == PK || c == OR);
+    m.customProgramCacheKey = () => "s" + BRIGHT.has(c);
     return m;
   })());
 const leafG = (() => {
@@ -6693,10 +6720,10 @@ function bars() {
                 : ""),
           ),
       ]
-        .filter(Boolean)
+        .filter((q) => q && !LS.old)
         .join(", ") || "Connecting",
     T = t[0].toUpperCase() + t.slice(1);
-  L.className = own || (!on.length && off.length) ? "off" : "";
+  L.className = LS.old ? "" : own || (!on.length && off.length) ? "off" : "";
   if (L.lastChild.textContent != T) L.lastChild.textContent = L.title = T;
   dock();
 }
@@ -7711,7 +7738,32 @@ function tune(ms) {
     size();
   }
 }
+/* T3 keeps the farm around while you are elsewhere, so coming back takes no time. It rests then: nothing
+   moves and nothing is drawn, apart from one picture to have everything on the graphics card. */
+let resting = !!farm.resting,
+  ticking = true,
+  woke = false;
+farm.rest = (v) => {
+  resting = v;
+  if (v) {
+    /* next time starts with the whole farm in view, like any visit */
+    if (ED.on) return;
+    menu(null);
+    whole();
+    zoom = zT;
+    yaw = yT;
+    tg.copy(pT);
+    return;
+  }
+  woke = true;
+  if (ticking) return;
+  ticking = true;
+  last = performance.now();
+  requestAnimationFrame(loop);
+};
 function loop(t) {
+  ticking = !resting || !fr;
+  if (!ticking) return;
   requestAnimationFrame(loop);
   const idle = !parent.document.hasFocus();
   if (t - last < (idle ? 32 : 12.5)) return;
@@ -7738,7 +7790,8 @@ function beds() {
   if (home) panel();
 }
 function apply(d) {
-  const now = first || still || document.hidden;
+  const now = first || still || document.hidden || resting || woke;
+  woke = false;
   LS = d;
   W.style.setProperty("--tile", d.tile || "#fff");
   d.projects.forEach((p) => (PN[p.id] = p.name));
@@ -7939,17 +7992,31 @@ function changed(d) {
 let due = 0;
 $("po").hidden = !farm.popOut;
 $("po").onclick = () => farm.popOut();
+/* what stands here is kept for the next time, once every computer had a moment to connect */
+let heard = 0,
+  kept = Date.now();
 onNews = (d) => {
   setup(d.setup);
+  if (LS.old) {
+    /* T3 has not found its projects yet */
+    heard ||= Date.now();
+    if (!whole0(d) && Date.now() - heard < 6000) return;
+    first = true;
+  }
   /* computers connect one after another, so wait a moment and build once */
   if (changed(d)) due ||= setTimeout(rebuild, 1200);
   else due = clearTimeout(due) || 0;
   apply(d);
+  if (d.old || !whole0(d) || Date.now() - kept < 10000) return;
+  kept = Date.now();
+  keep.set("last", { machines: d.machines, projects: d.projects, homes: d.homes });
 };
+/* the graphics card gets its programs ready on the side while the animals take their places */
+ren.compile(sc, cam);
 onNews(news0);
 /* whoever is gone for good gives up their place the next time the farm is built */
 setTimeout(() => {
-  if (!LS.projects.length || !LS.machines.length) return;
+  if (LS.old || !whole0(LS)) return;
   const M2 = { ...MAP, homes: {}, projects: {} };
   for (const k in MAP.homes)
     if (LS.homes?.[k] || LS.machines.some((m) => m.kind == k)) M2.homes[k] = MAP.homes[k];

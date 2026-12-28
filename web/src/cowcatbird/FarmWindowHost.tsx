@@ -4,8 +4,12 @@ import { createPortal } from "react-dom";
 import { WorkspacePageHeader } from "../components/WorkspacePageHeader";
 import { isElectron } from "../env";
 import { CowcatbirdMark } from "./CowcatbirdMark";
+import { prepareFarm } from "./farmHost";
 import { FarmWindowFrame } from "./FarmPage";
 import { closeFarmWindow, useFarmWindow } from "./farmWindow";
+
+// T3 loads this file first thing, long before it knows what to show.
+prepareFarm();
 
 /** Draws the farm into its own window while that is open. */
 export function FarmWindowHost() {
