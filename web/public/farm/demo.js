@@ -1,5 +1,6 @@
 /* A made-up farm, for trying the page without T3: open index.html from any web server.
-   ?animals=cow,frog  ?projects=6  ?building=windmill  ?theme=winter  ?full  ?calm */
+   ?animals=cow,frog  ?projects=6  ?building=windmill  ?theme=winter  ?full  ?calm
+   ?loose: the first project is the one for chats without a project */
 import { KINDS } from "./animals.js";
 import { TYPES } from "./buildings.js";
 
@@ -57,7 +58,7 @@ export function demo() {
   if ([...q].length && sessionStorage.getItem("cowcatbird:demo") != location.search) {
     sessionStorage.setItem("cowcatbird:demo", location.search);
     localStorage.setItem("cowcatbird:theme", JSON.stringify(q.get("theme") || "plains"));
-    const all = q.get("building")?.split(",") || Object.keys(TYPES);
+    const all = q.get("building")?.split(",") || Object.keys(TYPES).filter((t) => !TYPES[t].loose);
     localStorage.setItem(
       "cowcatbird:map",
       JSON.stringify({
@@ -78,7 +79,8 @@ export function demo() {
   const projects = [...Array(count)].map((_, i) => ({
     id: "demo" + i,
     icon: "e0/demo" + i,
-    name: NAMES[i % NAMES.length],
+    name: q.has("loose") && !i ? "No project" : NAMES[i % NAMES.length],
+    loose: q.has("loose") && !i,
     at: machines.map((m) => ({ id: `${m.env}/demo${i}`, machine: m.name, kind: m.kind, ok: true })),
     steps: q.has("full") ? 100000 : 60 + ((i * 97) % 260),
     first: now - 9e7 * (count - i),

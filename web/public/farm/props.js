@@ -1354,6 +1354,7 @@ export function props(K) {
       carousel: ["balloons", "popcorn", "bench"],
       train: ["signal", "luggage", "bench"],
       pyramid: ["cactus", "urns", "rocks"],
+      mixup: ["balloons", "bench", "pots"],
     },
   };
 }

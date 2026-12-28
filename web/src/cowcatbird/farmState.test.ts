@@ -69,6 +69,19 @@ describe("farmState", () => {
     ]);
   });
 
+  it("knows which island holds the chats without a project", () => {
+    const projects = [
+      { environmentId: "pc", id: "p", title: "Farm" },
+      { environmentId: "pc", id: "s", title: "No project", isScratch: true as const },
+      { environmentId: "mittens", id: "s", title: "No project" },
+    ];
+    const state = farm([], { projects });
+    expect(state.projects.map((island) => [island.name, island.loose])).toEqual([
+      ["Farm", false],
+      ["No project", true],
+    ]);
+  });
+
   it("points each chat at its own project icon", () => {
     const state = farm([thread({}), thread({ id: "b", environmentId: "mittens", projectId: "q" })]);
     expect(state.agents.map((agent) => agent.icon)).toEqual(["pc/p", "mittens/q"]);

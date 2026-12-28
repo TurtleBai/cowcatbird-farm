@@ -80,6 +80,50 @@ export function kit(K) {
             (i >> 1) * d - d / 2 + (y == 2 ? d / 2 : 0),
           );
     },
+    /* a roof whose corners bend up */
+    bent = (w, t, h, up) =>
+      memo("roof" + [w, t, h, up], () => {
+        const P = [],
+          X = [],
+          n = 12,
+          m = 7,
+          half = (v) => t + (w - t) * (1 - v) ** 1.35,
+          side = (r, low) => {
+            const o = P.length / 3;
+            for (let j = 0; j <= m; j++)
+              for (let i = 0; i <= n; i++) {
+                const s = (i / n) * 2 - 1,
+                  v = j / m,
+                  d = half(v) + (low ? -0.04 : 0),
+                  y =
+                    h * v ** 1.15 +
+                    up * Math.abs(s) ** 3 * (1 - v) ** 2 -
+                    (low ? 0.17 * (1 - v) : 0),
+                  x = s * d,
+                  c = Math.cos(r),
+                  e = Math.sin(r);
+                P.push(x * c + d * e, y, -x * e + d * c);
+                if (i < n && j < m) {
+                  const a = o + j * (n + 1) + i,
+                    b = a + n + 1;
+                  if (low) X.push(a, b, a + 1, a + 1, b, b + 1);
+                  else X.push(a, a + 1, b, a + 1, b + 1, b);
+                }
+              }
+            return o;
+          };
+        for (let r = 0; r < 4; r++) {
+          const a = side((r * PI) / 2, 0),
+            b = side((r * PI) / 2, 1);
+          for (let i = 0; i < n; i++) X.push(b + i, b + i + 1, a + i, b + i + 1, a + i + 1, a + i);
+        }
+        const g = new T.BufferGeometry();
+        g.setAttribute("position", new T.Float32BufferAttribute(P, 3));
+        g.setIndex(X);
+        const k = g.toNonIndexed();
+        k.computeVertexNormals();
+        return k;
+      }),
     WOOD = "#c99a6b",
     WDK = "#7d5636",
     PLANK = "#e9c493",
@@ -105,6 +149,7 @@ export function kit(K) {
     flat,
     three,
     stock,
+    bent,
     WOOD,
     WDK,
     PLANK,
@@ -1766,52 +1811,7 @@ void main(){float e=abs(normalize(n).z);gl_FragColor=vec4(1.,.9,.62,k*pow(1.-t,1
       LINE = "#6e2a26",
       RED = "#d8483f",
       RK = "#7f211d",
-      tile = box(0.6, 0.24, 0.44, 0.07),
-      /* a roof whose corners bend up */
-      roof = (w, t, h, up) =>
-        memo("roof" + [w, t, h, up], () => {
-          const P = [],
-            X = [],
-            n = 12,
-            m = 7,
-            half = (v) => t + (w - t) * (1 - v) ** 1.35,
-            side = (r, low) => {
-              const o = P.length / 3;
-              for (let j = 0; j <= m; j++)
-                for (let i = 0; i <= n; i++) {
-                  const s = (i / n) * 2 - 1,
-                    v = j / m,
-                    d = half(v) + (low ? -0.04 : 0),
-                    y =
-                      h * v ** 1.15 +
-                      up * Math.abs(s) ** 3 * (1 - v) ** 2 -
-                      (low ? 0.17 * (1 - v) : 0),
-                    x = s * d,
-                    c = Math.cos(r),
-                    e = Math.sin(r);
-                  P.push(x * c + d * e, y, -x * e + d * c);
-                  if (i < n && j < m) {
-                    const a = o + j * (n + 1) + i,
-                      b = a + n + 1;
-                    if (low) X.push(a, b, a + 1, a + 1, b, b + 1);
-                    else X.push(a, a + 1, b, a + 1, b + 1, b);
-                  }
-                }
-              return o;
-            };
-          for (let r = 0; r < 4; r++) {
-            const a = side((r * PI) / 2, 0),
-              b = side((r * PI) / 2, 1);
-            for (let i = 0; i < n; i++)
-              X.push(b + i, b + i + 1, a + i, b + i + 1, a + i + 1, a + i);
-          }
-          const g = new T.BufferGeometry();
-          g.setAttribute("position", new T.Float32BufferAttribute(P, 3));
-          g.setIndex(X);
-          const k = g.toNonIndexed();
-          k.computeVertexNormals();
-          return k;
-        });
+      tile = box(0.6, 0.24, 0.44, 0.07);
     L.push(
       piece((g) => {
         M(box(5, 0.36, 5, 0.1), "#cbc5bf", "#5f5a58", 0.05, g, 0, 0.12, 0);
@@ -1901,7 +1901,7 @@ void main(){float e=abs(normalize(n).z);gl_FragColor=vec4(1.,.9,.62,k*pow(1.-t,1
         rh = f == 2 ? 1.35 : 0.8;
       L.push(
         piece((g) => {
-          M(roof(e, top, rh, 0.46), "#3f8f86", "#1f4f4c", 0.05, g, 0, Yr + 0.2, 0);
+          M(bent(e, top, rh, 0.46), "#3f8f86", "#1f4f4c", 0.05, g, 0, Yr + 0.2, 0);
           for (let r = 0; r < 4; r++) {
             const s = G(g, 0, Yr + 0.2, 0, (r * PI) / 2),
               R = [];

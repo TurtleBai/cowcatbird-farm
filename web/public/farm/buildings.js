@@ -20,6 +20,8 @@ const round = (r, over) => {
     ...over,
   };
 };
+/* from front coordinates (x right, z toward you) to the island's own */
+const front = (x, z) => [(x + z) * Math.SQRT1_2, (z - x) * Math.SQRT1_2];
 export const TYPES = {
   castle: {
     name: "Castle",
@@ -128,4 +130,27 @@ export const TYPES = {
   carousel: round(2.8, { name: "Carousel", top: 8 }),
   train: round(3.1, { name: "Steam train", top: 6.4 }),
   pyramid: round(3, { name: "Pyramid", top: 7 }),
+  /* bigger than the rest, and only for the island of chats without a project */
+  mixup: round(5.3, {
+    name: "Mix-up house",
+    loose: true,
+    R: 9.5,
+    core: [...front(0, -0.4), 5.4],
+    door: front(0, 6.2),
+    spots: {
+      w: [
+        front(2.1, 4.1),
+        front(-1.6, 4.3),
+        front(3.9, 3.9),
+        front(-3.8, 4.9),
+        front(0.3, 4.8),
+        front(5.5, 1.2),
+      ],
+      b: [front(-2.4, 5.9), front(2.5, 5.7), front(0.6, 6.4), front(5, 4.4)],
+    },
+    pile: front(5.6, 0.7),
+    stack: front(5.9, 2.6),
+    hit: [10, 15, 10],
+    top: 16.6,
+  }),
 };

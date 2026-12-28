@@ -19,6 +19,8 @@ export interface FarmProject {
   readonly environmentId: string;
   readonly id: string;
   readonly title: string;
+  /** T3's own project for chats that have none. */
+  readonly isScratch?: true;
 }
 interface FarmMachine {
   readonly env: string;
@@ -53,6 +55,8 @@ interface FarmIsland {
   id: string;
   icon: string;
   name: string;
+  /** Where chats without a project go. */
+  loose: boolean;
   /** The project on each computer that has it, to start a chat there. */
   at: {
     readonly id: string;
@@ -169,6 +173,7 @@ export function farmState(input: {
         id: key,
         icon: agentId(project.environmentId, project.id),
         name: project.title,
+        loose: false,
         at: [],
         steps: 0,
         first: Infinity,
@@ -177,7 +182,9 @@ export function farmState(input: {
         log: [],
       });
     }
-    islands.get(key)?.at.push({
+    const island = islands.get(key);
+    if (island && project.isScratch) island.loose = true;
+    island?.at.push({
       id: agentId(project.environmentId, project.id),
       machine: home.name,
       kind: home.kind,

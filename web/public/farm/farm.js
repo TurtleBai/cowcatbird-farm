@@ -7,6 +7,7 @@ import { TYPES } from "./buildings.js";
 import { homes } from "./homes.js";
 import { kit, models } from "./models.js";
 import { models2 } from "./models2.js";
+import { mixup } from "./mixup.js";
 import { editor } from "./edit.js";
 import { nature } from "./nature.js";
 import { ocean } from "./sea.js";
@@ -60,7 +61,10 @@ const MOST = 16,
         .map((p) => p.id),
     ].slice(0, MOST);
   },
-  PID = wanted(news0);
+  PID = wanted(news0),
+  /* the island where chats without a project go has a building of its own */
+  isLoose = (id, d) => d.projects.some((p) => p.id == id && p.loose),
+  BIG = Object.keys(TYPES).find((t) => TYPES[t].loose);
 {
   const at = settle(
       [...KS.map((k) => "@" + k), ...PID],
@@ -74,13 +78,17 @@ const MOST = 16,
   MAP.homes = Object.fromEntries(KS.map((k) => [k, { slot: slotOf(at["@" + k]) }]));
   MAP.projects = Object.fromEntries(
     PID.map((id) => {
-      let type = MAP.projects[id]?.type;
+      const old = MAP.projects[id],
+        loose = old?.loose || isLoose(id, news0);
+      let type = loose && !old?.loose ? BIG : old?.type;
       if (!TYPES[type]) {
         const n = (t) => used.filter((q) => q == t).length;
-        type = Object.keys(TYPES).sort((a, b) => n(a) - n(b))[0];
+        type = Object.keys(TYPES)
+          .filter((t) => t != BIG)
+          .sort((a, b) => n(a) - n(b))[0];
         used.push(type);
       }
-      return [id, { slot: slotOf(at[id]), type }];
+      return [id, { slot: slotOf(at[id]), type, ...(loose && { loose }) }];
     }),
   );
   keep.set("map", MAP);
@@ -579,7 +587,10 @@ const FAR = Object.values(I).reduce(
         l: Math.min(b.l, q.u - q.R),
         r: Math.max(b.r, q.u + q.R),
         d: Math.min(b.d, up - q.R * 0.58 - 2.5),
-        t: Math.max(b.t, up + (q.k == "hub" ? 5 : q.k == "bird" ? 12.5 : q.k == "cat" ? 12 : 9.5)),
+        t: Math.max(
+          b.t,
+          up + ({ hub: 5, bird: 12.5, cat: 12 }[q.k] ?? (q.type == BIG ? 14.5 : 9.5)),
+        ),
       };
     },
     { l: 1e9, r: -1e9, d: 1e9, t: -1e9 },
@@ -4135,7 +4146,7 @@ const MAKE = {
     now: () => time,
     dark: () => nT,
   };
-  Object.assign(MAKE, models(K), models2(kit(K)));
+  Object.assign(MAKE, models(K), models2(kit(K)), { mixup: mixup(kit(K)) });
 }
 document.head.append(
   Object.assign(document.createElement("style"), {
@@ -4153,14 +4164,15 @@ const S = PJ.map((k) => {
 S.forEach((s, j) => {
   s.type = I[PJ[j]].type;
   s.off = true;
+  s.size ??= 1;
   s.scaf = SCAFS.get(I[PJ[j]].g);
   s.up = 0;
   {
     const q = I[PJ[j]],
       [cx, cz, cr] = TYPES[q.type].core;
     s.root.parent.updateMatrixWorld();
-    soft(s.root, 0, 0, cr + 1.1, 0.008).position.add(
-      V(cx - s.root.position.x, 0, cz - s.root.position.z),
+    soft(s.root, 0, 0, (cr + 1.1) / s.size, 0.008).position.add(
+      V((cx - s.root.position.x) / s.size, 0, (cz - s.root.position.z) / s.size),
     );
   }
   s.lab.on = false;
@@ -4174,7 +4186,7 @@ S.forEach((s, j) => {
     new T.BoxGeometry(...TYPES[I[PJ[j]].type].hit),
     new T.MeshBasicMaterial({ visible: false }),
   );
-  s.hit.position.set(s.x, s.y + 3.5, s.z);
+  s.hit.position.set(s.x, s.y + Math.max(3.5, s.hit.geometry.parameters.height / 2 - 1), s.z);
   s.hit.userData.h = s;
   sc.add(s.hit);
   s.toast = lab("toast", "", V(s.x, 0, s.z));
@@ -4250,7 +4262,7 @@ function grow(k) {
     {
       const u = (q.u = Math.max(0.001, Math.min(1, (q.c - 0.45) / 0.25))),
         on = u > 0.01;
-      s.root.scale.setScalar(u);
+      s.root.scale.setScalar(u * s.size);
       q.yard.scale.setScalar(u);
       s.root.visible = q.yard.visible = on;
       q.ex.forEach((m) => {
@@ -6807,6 +6819,8 @@ function panel(fresh) {
     h =
       top1("", s.name, "Pick what gets built here", s.icon) +
       `<div class="in"><div class="tiles">${Object.keys(TYPES)
+        .filter((t) => t != BIG || MAP.projects[s.pid]?.loose)
+        .sort((a, b) => (b == BIG) - (a == BIG))
         .map(
           (t) =>
             `<button data-b="${t}" aria-pressed="${t == s.type}"><img src="./pics/${t}.webp" alt="">${TYPES[t].name}</button>`,
@@ -7839,6 +7853,7 @@ function changed(d) {
     Object.keys(d.homes || {}).some((k) => !KS.includes(k))
   )
     return true;
+  if (PID.some((id) => !MAP.projects[id].loose && isLoose(id, d))) return true;
   return PID.length < MOST && d.projects.some((p) => !PID.includes(p.id));
 }
 let due = 0;
