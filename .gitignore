@@ -1,0 +1,6 @@
+node_modules
+.playwright-mcp
+.t3
+cowcatbird-ui
+cowcatbird-ui.zip
+crew.json

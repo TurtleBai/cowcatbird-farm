@@ -1,0 +1,64 @@
+# cowcatbird farm
+
+Your coding agents as little animals on floating islands, inside the T3 Code desktop app.
+
+![The farm by day](docs/plains.jpg)
+
+Every computer is an animal. Every project is its own island. When an agent works, its animal is out there building; when it finishes, it goes home to sleep.
+
+**This is an unofficial fan project. It is not made by, affiliated with, or endorsed by T3 Tools Inc.** T3 Code is their app, and you need it to use the farm for real.
+
+## What you can do
+
+- See who is working, waiting, stuck or done, on all your connected computers.
+- Click an animal to open its chat right next to the farm, and type there as usual.
+- Start a new chat in any project, on any computer. Stop, finish or archive one.
+- Pick what gets built on each island, from 20 buildings.
+- Move the islands around, or pop the farm out to a second screen.
+- Change the land: plains, deep forest, winter forest, ocean islands, autumn or cherry blossom, by day or night.
+
+There are eight animals: cow, cat, bird, dog, bunny, frog, penguin and fox.
+
+| Winter forest | Ocean islands | Night |
+| --- | --- | --- |
+| ![Winter forest](docs/winter.jpg) | ![Ocean islands](docs/ocean.jpg) | ![Night](docs/night.jpg) |
+
+## Try it without T3 Code
+
+You need [Node](https://nodejs.org).
+
+```
+node demo.mjs
+```
+
+Open http://127.0.0.1:4791. The agents there are made up. Add things to the address to play with it, such as `?theme=winter&projects=8&animals=fox,frog`.
+
+## Use it in T3 Code
+
+You need Git, Node 26 or newer, and the T3 Code desktop app (Windows or Mac).
+
+1. Download this project and run `node build.mjs` in its folder. It gets the source of the T3 Code version you have installed, adds the farm and builds it. The first time takes a few minutes.
+2. In T3 Code, choose **View**, then **Use Custom Frontend**, and pick the new `cowcatbird-ui` folder.
+3. The farm is now the home page. It asks which animal each computer is.
+
+After T3 Code updates, run `node build.mjs` again. If T3 changed a spot the farm also changes, the script says so and leaves your current screen alone.
+
+### Setting up a group
+
+To have everyone's computers get the right animal by themselves, copy `crew.example.json` to `crew.json`, fill in the computer names from T3 Code, and build. `crew.json` stays out of Git.
+
+## Is it safe?
+
+The farm only talks to T3 Code itself. It adds no server and no tracking of its own.
+
+## How it is put together
+
+- `web/public/farm` is the farm itself: a plain web page using three.js, with no build step.
+- `web/src/cowcatbird` connects it to T3 Code.
+- `t3.patch` is the handful of lines changed in T3 Code's own files.
+
+New buildings go in `models2.js` and `buildings.js`, animals in `animals.js` and `homes.js`, and themes in `themes.js`. Try them with `node demo.mjs`.
+
+## License
+
+MIT. See [NOTICES.md](NOTICES.md) for the parts made by others.

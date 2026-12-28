@@ -1,0 +1,317 @@
+diff --git a/apps/web/src/components/ChatView.tsx b/apps/web/src/components/ChatView.tsx
+index c2dc3f3c..2d8ba64f 100644
+--- a/apps/web/src/components/ChatView.tsx
++++ b/apps/web/src/components/ChatView.tsx
+@@ -4993,6 +4993,11 @@ export default function ChatView(props: ChatViewProps) {
+           onAddPullRequest={addPullRequestSurfaceStable}
+           onAddPullRequests={addPullRequestsSurfaceStable}
+           onAddDevice={addDeviceSurfaceStable}
++          onAddFarm={
++            activeThreadRef
++              ? () => useRightPanelStore.getState().open(activeThreadRef, "farm")
++              : undefined
++          }
+           onAddSubagents={isServerThread ? addSubagentsSurfaceStable : undefined}
+           onAddSideChat={sideChatsOffered ? openSideChatStable : undefined}
+           browserAvailable={canOperatePreview && browserAvailable}
+diff --git a/apps/web/src/components/RightPanelTabs.tsx b/apps/web/src/components/RightPanelTabs.tsx
+index 0933370c..92edd33f 100644
+--- a/apps/web/src/components/RightPanelTabs.tsx
++++ b/apps/web/src/components/RightPanelTabs.tsx
+@@ -76,6 +76,7 @@ import type { DesktopPreviewOverlay } from "~/previewStateStore";
+ import { linkedThreadTitle } from "~/linkedThreadSurface";
+ import { isPreviewFileSurface, type RightPanelSurface } from "~/rightPanelStore";
+ import { cn } from "~/lib/utils";
++import { farmLauncher, FarmTabIcon } from "~/cowcatbird/farmLauncher";
+ import { issueStatePresentation } from "~/components/issue/issuePresentation";
+ import { issueEnvironment } from "~/state/issues";
+ import {
+@@ -179,6 +180,7 @@ export interface RightPanelTabsProps {
+   onAddPullRequest: () => void;
+   onAddPullRequests: () => void;
+   onAddDevice: () => void;
++  onAddFarm?: (() => void) | undefined;
+   /** Absent where subagents are not offered (e.g. non-thread pages). */
+   onAddSubagents?: (() => void) | undefined;
+   /** Absent where side chats are not offered. */
+@@ -374,6 +376,7 @@ function RightPanelEmptyState(props: {
+   onAddPullRequest: () => void;
+   onAddPullRequests: () => void;
+   onAddDevice: () => void;
++  onAddFarm?: (() => void) | undefined;
+   /** Absent where subagents are not offered. */
+   onAddSubagents?: (() => void) | undefined;
+   /** Absent where side chats are not offered. */
+@@ -453,6 +456,7 @@ function RightPanelEmptyState(props: {
+       disabledReason: messages(SURFACE_UNAVAILABLE_HINTS.device),
+       onClick: props.onAddDevice,
+     },
++    ...farmLauncher(props.onAddFarm),
+     ...(props.onAddSubagents
+       ? [
+           {
+@@ -678,6 +682,8 @@ function surfaceTitle(
+       return `#${surface.number}`;
+     case "pull-requests":
+       return resolve(msg("Linked items"));
++    case "farm":
++      return resolve(msg("Cowcatbird"));
+     case "subagents":
+       return resolve(msg("Subagents"));
+     case "issue":
+@@ -797,6 +803,8 @@ function SurfaceIcon({
+           ) : null}
+         </>
+       );
++    case "farm":
++      return <FarmTabIcon />;
+     case "issue":
+       return <IssueSurfaceIcon surface={surface} environmentId={environmentId} />;
+     case "thread":
+@@ -1426,6 +1434,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
+       disabledReason: messages(SURFACE_DISABLED_REASONS.device),
+       onClick: props.onAddDevice,
+     },
++    ...farmLauncher(props.onAddFarm),
+     ...(props.onAddSubagents
+       ? [
+           {
+@@ -1996,6 +2005,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
+             onAddPullRequest={props.onAddPullRequest}
+             onAddPullRequests={props.onAddPullRequests}
+             onAddDevice={props.onAddDevice}
++            onAddFarm={props.onAddFarm}
+             onAddSubagents={props.onAddSubagents}
+             onAddSideChat={props.onAddSideChat}
+             browserAvailable={props.browserAvailable}
+diff --git a/apps/web/src/components/chat/RightPanelSurfaceContent.tsx b/apps/web/src/components/chat/RightPanelSurfaceContent.tsx
+index 5579c782..6b7ec4ba 100644
+--- a/apps/web/src/components/chat/RightPanelSurfaceContent.tsx
++++ b/apps/web/src/components/chat/RightPanelSurfaceContent.tsx
+@@ -20,6 +20,7 @@ import type { ShortcutMatchContext } from "../../keybindings";
+ import { trackRequiredChunkLoad } from "../../lib/chunkReloadGuard";
+ import { lazyPanel } from "../../lib/lazyPanel";
+ import type { SideChatParentPanel } from "../../lib/sideChatPane";
++import { FarmPanel } from "~/cowcatbird/FarmPage";
+ import {
+   type FileTabMode,
+   type RightPanelSurface,
+@@ -407,6 +408,8 @@ function SelectedSurface(props: RightPanelSurfaceContentProps) {
+           <ThreadPullRequestsPanel threadRef={threadRef} />
+         </Suspense>
+       );
++    case "farm":
++      return <FarmPanel />;
+     case "subagents":
+       return <ThreadSubagentsPanel key={scopedThreadKey(threadRef)} threadRef={threadRef} />;
+     case "thread":
+diff --git a/apps/web/src/components/sidebar/SidebarChrome.tsx b/apps/web/src/components/sidebar/SidebarChrome.tsx
+index 8999090d..c29da8d3 100644
+--- a/apps/web/src/components/sidebar/SidebarChrome.tsx
++++ b/apps/web/src/components/sidebar/SidebarChrome.tsx
+@@ -13,7 +13,7 @@ import { Link, useLocation, useNavigate, useRouter } from "@tanstack/react-route
+ import { useAtomValue } from "@effect/atom-react";
+ import { useEnvironmentIdentificationMode } from "../../hooks/useSettings";
+ import { useHiddenNavigationEntries } from "../../hooks/useHiddenNavigationEntries";
+-import { isHomeDraftOpen } from "../../homeDraft";
++import { FARM_NAME, CowcatbirdMark } from "../../cowcatbird/CowcatbirdMark";
+ import { shortcutLabelForCommand } from "../../keybindings";
+ import {
+   navigateHistory,
+@@ -25,7 +25,6 @@ import { primaryServerKeybindingsAtom } from "../../state/server";
+ import { useWrappedUnopened } from "../../state/wrappedNotice";
+ import { cn } from "../../lib/utils";
+ import { useIssuesSupported, usePullRequestsSupported } from "../../state/environments";
+-import { T3Wordmark } from "../T3Wordmark";
+ import {
+   resolveEnvironmentIdentificationPillLabel,
+   resolveSidebarStageBackdropVariant,
+@@ -180,11 +179,10 @@ function HistoryNavigationButton({
+ }
+ 
+ function SidebarBrand({ onBackdrop }: { onBackdrop: boolean }) {
+-  const gt = useGT();
+   const router = useRouter();
+   return (
+     <Link
+-      aria-label={gt`T3 Code home`}
++      aria-label={FARM_NAME}
+       className={cn(
+         "relative z-10 ml-[var(--workspace-titlebar-content-left)] hidden h-7 w-fit min-w-0 shrink-0 items-center overflow-hidden rounded-md outline-hidden ring-ring focus-visible:ring-2 focus-visible:ring-inset md:flex",
+         onBackdrop ? "text-white" : "text-foreground",
+@@ -192,8 +190,7 @@ function SidebarBrand({ onBackdrop }: { onBackdrop: boolean }) {
+       onClick={(event) => {
+         // Modified clicks open another tab or window.
+         if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+-        // Home would replace itself with this same draft, leaving a duplicate Back stop.
+-        if (isHomeDraftOpen(router)) event.preventDefault();
++        if (router.state.location.pathname === "/") event.preventDefault();
+       }}
+       to="/"
+     >
+@@ -202,21 +199,8 @@ function SidebarBrand({ onBackdrop }: { onBackdrop: boolean }) {
+   );
+ }
+ 
+-function SidebarBrandMark({ onBackdrop }: { onBackdrop: boolean }) {
+-  return (
+-    <span className="inline-flex min-w-0 items-baseline gap-1 text-sm font-medium tracking-tight">
+-      <T3Wordmark aria-label="T3" className="h-[1cap] w-auto shrink-0" />
+-      <span
+-        className={cn(
+-          "truncate [text-box:trim-both_cap_alphabetic] supports-[text-box:trim-both_cap_alphabetic]:py-1",
+-          onBackdrop ? "text-white/70" : "text-muted-foreground",
+-        )}
+-      >
+-        {/* oxlint-disable-next-line t3code/no-untranslated-copy -- product wordmark */}
+-        {"Code"}
+-      </span>
+-    </span>
+-  );
++function SidebarBrandMark(_: { onBackdrop: boolean }) {
++  return <CowcatbirdMark />;
+ }
+ 
+ function SidebarUtilityItem({
+diff --git a/apps/web/src/lib/copyThreadReference.ts b/apps/web/src/lib/copyThreadReference.ts
+index b3f6267a..f558b4ea 100644
+--- a/apps/web/src/lib/copyThreadReference.ts
++++ b/apps/web/src/lib/copyThreadReference.ts
+@@ -326,6 +326,7 @@ export function resolveActiveReferenceCopyTarget(
+       case "device":
+       case "terminal":
+       case "workflow-run":
++      case "farm":
+         break;
+     }
+   }
+diff --git a/apps/web/src/rightPanelStore.ts b/apps/web/src/rightPanelStore.ts
+index 81e5477c..e7c69d4d 100644
+--- a/apps/web/src/rightPanelStore.ts
++++ b/apps/web/src/rightPanelStore.ts
+@@ -8,6 +8,7 @@ import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+ import { create } from "zustand";
+ import { persist } from "zustand/middleware";
+ 
++import { withoutFarm } from "./cowcatbird/withoutFarm";
+ import { useClosedViewStore } from "./closedViewStore";
+ import { createTabMergedStorage } from "./lib/storage";
+ import type { LinkedThreadTarget } from "@t3tools/client-runtime/linked-thread";
+@@ -34,6 +35,7 @@ const RIGHT_PANEL_KINDS = [
+   "thread",
+   "linked-thread",
+   "workflow-run",
++  "farm",
+ ] as const;
+ export type RightPanelKind = (typeof RIGHT_PANEL_KINDS)[number];
+ 
+@@ -94,6 +96,7 @@ export type RightPanelSurface =
+     }
+   | { id: "pull-requests"; kind: "pull-requests" }
+   | { id: "subagents"; kind: "subagents" }
++  | { id: "farm"; kind: "farm" }
+   /**
+    * An issue opened in the issues list's shared panel, or beside a thread. Like `pull-request`,
+    * the reference lives in the id so several issues can stay open as peer tabs.
+@@ -364,6 +367,8 @@ const singletonSurface = (
+       return { id: "subagents", kind };
+     case "device":
+       return { id: "device", kind };
++    case "farm":
++      return { id: "farm", kind };
+   }
+ };
+ 
+@@ -1831,7 +1836,7 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
+       storage: rightPanelStorage,
+       partialize: (state) => ({
+         byThreadKey: Object.fromEntries(
+-          Object.entries(state.byThreadKey).flatMap(([threadKey, threadState]) =>
++          Object.entries(withoutFarm(state.byThreadKey)).flatMap(([threadKey, threadState]) =>
+             isPullRequestsPanelKey(threadKey)
+               ? []
+               : [
+diff --git a/apps/web/src/routes/__root.tsx b/apps/web/src/routes/__root.tsx
+index ba416ab7..89007eb5 100644
+--- a/apps/web/src/routes/__root.tsx
++++ b/apps/web/src/routes/__root.tsx
+@@ -25,6 +25,7 @@ import { AddProjectToMachineDialogHost } from "../components/AddProjectToMachine
+ import { ThreadHandoffDialogHost } from "../components/chat/ThreadHandoffDialog";
+ import { ThreadGroupDialogHost } from "../components/ThreadGroupDialog";
+ import { ThreadPopoutHost } from "../components/ThreadPopoutHost";
++import { FarmWindowHost } from "../cowcatbird/FarmWindowHost";
+ import { GuestShareDialogHost } from "../components/chat/GuestShareControls";
+ import { ThreadWorkspaceDialogHost } from "../components/chat/ThreadWorkspaceDialog";
+ import { ConfirmDialogHost } from "../components/ConfirmDialogHost";
+@@ -237,6 +238,7 @@ function RootRouteBranch() {
+       </AppSidebarLayout>
+       {/* Beside the layout, so a pop-out does not read the main window's sidebar state. */}
+       <ThreadPopoutHost />
++      <FarmWindowHost />
+     </CommandPalette>
+   );
+ 
+diff --git a/apps/web/src/routes/_chat.index.tsx b/apps/web/src/routes/_chat.index.tsx
+index c8914173..1ee4acb5 100644
+--- a/apps/web/src/routes/_chat.index.tsx
++++ b/apps/web/src/routes/_chat.index.tsx
+@@ -13,6 +13,7 @@ import { Button } from "../components/ui/button";
+ import { HostedEmptyState } from "../components/HostedEmptyState";
+ import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "../components/ui/empty";
+ import { SidebarInset } from "../components/ui/sidebar";
++import { FarmHome } from "../cowcatbird/FarmPage";
+ import { WorkspacePageHeader } from "../components/WorkspacePageHeader";
+ import { pickHomeProject } from "../homeDraft";
+ import { useDeadlinePassed } from "../hooks/useDeadline";
+@@ -41,7 +42,7 @@ function ChatIndexRouteView() {
+     if (environments.length === 0) return <HostedEmptyState />;
+   }
+ 
+-  return <IndexDraftLanding />;
++  return <FarmHome fallback={<IndexDraftLanding />} />;
+ }
+ 
+ function IndexDraftLanding() {
+diff --git a/apps/web/src/routes/_chat.tsx b/apps/web/src/routes/_chat.tsx
+index c65ed390..3a60ea57 100644
+--- a/apps/web/src/routes/_chat.tsx
++++ b/apps/web/src/routes/_chat.tsx
+@@ -8,12 +8,16 @@ import { resolveThreadRouteTarget } from "../threadRoutes";
+ import { retainThreadFindForRoute } from "../components/chat/threadFindStore";
+ import { ThreadLinkPrompt } from "../components/promptLinks/ThreadLinkPrompt";
+ import { useShownThreadRouteTarget } from "../hooks/useShownThreadRouteTarget";
++import { FarmPage } from "../cowcatbird/FarmPage";
++import { useFarmPlace } from "../cowcatbird/farmView";
+ 
+ function ChatRouteLayout() {
+   // Render both routes here so draft promotion keeps the same ChatView mounted.
+   const { shownTarget, modalOpen } = useShownThreadRouteTarget();
++  const farmPlace = useFarmPlace(shownTarget);
+   return (
+     <>
++      {farmPlace ? <FarmPage place={farmPlace} /> : null}
+       {shownTarget?.kind === "server" && !modalOpen ? (
+         <ThreadLinkPrompt threadRef={shownTarget.threadRef} />
+       ) : null}
+diff --git a/apps/web/src/threadPopoutStore.ts b/apps/web/src/threadPopoutStore.ts
+index d99bf020..4401a681 100644
+--- a/apps/web/src/threadPopoutStore.ts
++++ b/apps/web/src/threadPopoutStore.ts
+@@ -143,7 +143,7 @@ function windowControlsOverlayOf(view: Window | null): WindowControlsOverlay | u
+  * Copies this page's styles and root attributes into `child`, and keeps them current. The `wco`
+  * class is the child's own: each window reports whether its native buttons cover its page.
+  */
+-function mirrorDocumentStyles(child: Document): () => void {
++export function mirrorDocumentStyles(child: Document): () => void {
+   const copies = new Map<Node, Node>();
+   const overlay = windowControlsOverlayOf(child.defaultView);
+   const syncHead = () => {
+@@ -201,7 +201,7 @@ function mirrorDocumentStyles(child: Document): () => void {
+  * then the desktop app sends its state once at creation. The root's attributes are this page's,
+  * which `mirrorDocumentStyles` copies over.
+  */
+-function trackWindowButtons(child: Document, name: string): () => void {
++export function trackWindowButtons(child: Document, name: string): () => void {
+   if (!isMacPlatform(navigator.platform)) return () => {};
+   child.body.toggleAttribute("data-popout-window-buttons", true);
+   const onChange = window.desktopBridge?.onWindowFullscreenStateChange;
