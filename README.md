@@ -35,6 +35,20 @@ Open http://127.0.0.1:4791. The agents there are made up. Add things to the addr
 
 ## Use it in T3 Code
 
+### On a Mac
+
+You need the T3 Code desktop app. Paste this line into Terminal:
+
+```
+curl -fsSL https://raw.githubusercontent.com/TurtleBai/cowcatbird-farm/main/mac.sh | bash
+```
+
+It puts everything in `cowcatbird-farm` in your home folder and builds the farm there, which takes a few minutes. Then, in T3 Code, choose **View**, then **Use Custom Frontend**, and pick `cowcatbird-farm/cowcatbird-ui`. You only pick it once.
+
+To update the farm, or after T3 Code itself updates, paste the same line again. To keep it in another folder, end the line with `COWCATBIRD_HOME=/that/folder bash` instead of `bash`.
+
+### On Windows, or by hand
+
 You need Git, Node 26 or newer, and the T3 Code desktop app (Windows or Mac).
 
 1. Download this project and run `node build.mjs` in its folder. It gets the source of the T3 Code version you have installed, adds the farm and builds it. The first time takes a few minutes.
