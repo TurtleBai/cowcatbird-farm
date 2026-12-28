@@ -4,6 +4,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { stamp } from "./stamp.mjs";
 
 const root = import.meta.dirname;
 const repo = path.join(root, ".t3");
@@ -82,6 +83,7 @@ try {
 
 const dist = path.join(web, "dist");
 if (!fs.existsSync(path.join(dist, "farm/index.html"))) stop("The build has no farm in it.");
+stamp(path.join(dist, "farm"));
 const files = (folder) =>
   fs.existsSync(folder)
     ? fs
