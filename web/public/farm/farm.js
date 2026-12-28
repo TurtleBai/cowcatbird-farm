@@ -5,6 +5,7 @@ import { mergeVertices, mergeGeometries } from "three/addons/utils/BufferGeometr
 import { ANIMALS, KINDS } from "./animals.js";
 import { TYPES } from "./buildings.js";
 import { homes } from "./homes.js";
+import { digger, findTrack } from "./digger.js";
 import { kit, models } from "./models.js";
 import { models2 } from "./models2.js";
 import { mixup } from "./mixup.js";
@@ -2317,9 +2318,57 @@ const tr = (k, x, z, s) => {
   );
   grows();
 };
+/* The digger's own track in the garden of the big house, before anything else is planted there.
+   Angles count from the front of the island, away from the stars. */
+const STAR = [1.34, 1.62, 1.06],
+  DIG = [];
+for (const k of PJ) {
+  const q = I[k],
+    t = TYPES[q.type];
+  if (!t.loose) continue;
+  /* it follows the edge, so r counts as on an island that is exactly t.R round.
+     Gold stars stretch the island, but the track stays where it is */
+  const at = (a, r) => {
+      const n = PI / 4 - a,
+        d = rad(q, n) / q.c - t.R + r;
+      return [q.x + Math.cos(n) * d, q.z + Math.sin(n) * d];
+    },
+    keep = [
+      ...STAR.map((a) => [
+        q.x + Math.cos(a) * (rad(q, a) - 0.9),
+        q.z + Math.sin(a) * (rad(q, a) - 0.9),
+        1.3,
+      ]),
+      ...[...t.spots.w, ...t.spots.b].map((p) => [...W2L(k, ...p), 1.25]),
+      [...W2L(k, ...t.stack), 1.55],
+      [...W2L(k, ...t.pile), 1.6],
+      [q.core[0], q.core[1], q.core[2] + 0.9],
+    ],
+    track = findTrack(
+      [1.1, 1.25, 1.4, 1.6].map((m) => t.R - m),
+      at,
+      (x, z) =>
+        Math.hypot(x - q.x, z - q.z) < rad(q, Math.atan2(z - q.z, x - q.x)) - 1.05 &&
+        !keep.some((p) => Math.hypot(x - p[0], z - p[1]) < p[2]) &&
+        !PTH.some((p) => Math.hypot(x - p[0], z - p[1]) < p[2] + 0.75),
+    );
+  if (!track) continue;
+  const bend = (off) =>
+      [...Array(17)].map((_, i) =>
+        at(track.from + ((track.to - track.from) * i) / 16, track.r + off),
+      ),
+    y = q.y + 0.1665,
+    marks = [
+      strip(bend(0), 1.5, DIRT, y, 0.1),
+      ...[-0.46, 0.46].map((o) =>
+        strip(bend(o), 0.26, new T.Color(DIRT).multiplyScalar(0.86), y + 0.002, 0.03),
+      ),
+    ];
+  for (let a = track.from; a <= track.to; a += 0.05) PTH.push([...at(a, track.r), 0.95, k, y]);
+  DIG.push({ q, track, at, marks });
+}
 /* small scenes round the buildings, wherever the paths leave room */
-const PROP = [],
-  STAR = [1.34, 1.62, 1.06];
+const PROP = [];
 {
   const { make, of } = props(
     kit({ T, M, G, box, ell, cyl, cone, cap, tube, taper, memo, glow, PI, TH }),
@@ -2366,8 +2415,8 @@ const PROP = [],
       mine.push([p[1], p[2]]);
       PROP.push([q.x + p[1], q.z + p[2]]);
       const g = G(q.g, q.ox + p[1], 0.15, q.oz + p[2], PI / 4 + (hash(p[1], p[2]) - 0.5) * 0.5);
-      make[name](g);
-      DEC.push({ g, s: 1.12, q, need: p[3] + 0.13 });
+      const spin = make[name](g);
+      DEC.push({ g, s: 1.12, q, need: p[3] + 0.13, spin });
     }
   }
 }
@@ -4147,6 +4196,12 @@ const MAKE = {
     dark: () => nT,
   };
   Object.assign(MAKE, models(K), models2(kit(K)), { mixup: mixup(kit(K)) });
+  for (const d of DIG) {
+    d.car = digger(K, d.track, d.at);
+    d.car.g.position.y = d.q.y + 0.17;
+    sc.add(d.car.g);
+    for (const o of [d.car.g, ...d.marks]) d.q.g.attach(o);
+  }
 }
 document.head.append(
   Object.assign(document.createElement("style"), {
@@ -4310,7 +4365,10 @@ for (const k in HOMES) {
   H.y = I[k].y;
 }
 {
-  for (const e of DEC) if (e.g) bake(e.g, new Set());
+  for (const e of DEC) {
+    if (e.g) bake(e.g, new Set([e.spin]));
+    if (e.spin) bake(e.spin, new Set());
+  }
   for (const k in I) bake(I[k].land, new Set());
   for (const g of ISLT) bake(g, new Set());
   for (const g of SCAFS.values()) bake(g, new Set());
@@ -4320,6 +4378,7 @@ for (const k in HOMES) {
     ...ISLT,
     ...BOATS,
     ...DEC.filter((e) => e.g).map((e) => e.g),
+    ...DIG.flatMap((d) => [d.car.g, ...d.marks]),
     ...Object.values(I).map((q) => q.land),
     ...BRG.flatMap((b) => b.st.map((s) => s.m)),
     ...FALL.map((f) => f[0]),
@@ -7378,6 +7437,27 @@ function sim(dt) {
   });
   starsUp(dt);
   grow(Math.min(1, dt * (S.some((s) => s.rp) ? 5 : 1.6)));
+  DIG.forEach((d) => {
+    /* it only fits once the island has grown, and it waits for anyone in its way */
+    const on = d.q.c > 0.97;
+    d.car.g.visible = on;
+    d.marks.forEach((m) => (m.visible = on));
+    if (!on) return;
+    d.car.tick(dt, (p, way, h) =>
+      A.some(
+        (a) =>
+          !a.out &&
+          [0.2, 1.3].some(
+            (n) =>
+              Math.hypot(a.x - p.x - Math.sin(h) * way * n, a.z - p.z - Math.cos(h) * way * n) <
+              1.15,
+          ),
+      ),
+    );
+  });
+  DEC.forEach((e) => {
+    if (e.spin) e.spin.rotation.y = time * 1.6;
+  });
   S.forEach((s) => {
     s.tick?.(dt);
     if (s.scaf) {

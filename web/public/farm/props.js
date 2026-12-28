@@ -1153,6 +1153,7 @@ export function props(K) {
       M(cyl(0.05, 0.05, 1.1, 8), "#46505a", "#2b3138", 0.022, g, 0, 0.88, 0, 0, 0, PI / 2);
       const d = G(g, 0, 0.98, 0);
       d.rotation.x = 0.62;
+      const s = G(d);
       M(
         lathe("cmx", [
           [0.001, -0.5],
@@ -1165,15 +1166,29 @@ export function props(K) {
         "#ff9600",
         "#a85a00",
         0.04,
-        d,
+        s,
       );
-      M(cyl(0.47, 0.47, 0.1, 24), "#ffc529", null, 0, d, 0, -0.06, 0);
-      M(cyl(0.22, 0.22, 0.04, 20), "#8b8f94", null, 0, d, 0, 0.55, 0);
+      M(cyl(0.47, 0.47, 0.1, 24), "#ffc529", null, 0, s, 0, -0.06, 0);
+      M(cyl(0.22, 0.22, 0.04, 20), "#8b8f94", null, 0, s, 0, 0.55, 0);
+      /* plates, so you can see it turn */
+      for (let i = 0; i < 4; i++)
+        M(
+          box(0.16, 0.3, 0.05, 0.02),
+          i % 2 ? "#7cc6b8" : "#fff",
+          "#a85a00",
+          0.014,
+          G(s, 0, 0.24, 0, (i * PI) / 2),
+          0,
+          0,
+          0.4,
+          -0.45,
+        );
       for (const [x, z, r] of [
         [0.5, 0.75, 0.2],
         [0.24, 0.86, 0.14],
       ])
         M(ell(r, r * 0.5, r), "#b9bec4", "#6d7b88", 0.02, g, x, 0.05, z);
+      return s;
     },
     /* a striped barrier with a sign: somebody is busy here */
     works(g) {
