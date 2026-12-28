@@ -13,7 +13,7 @@ Every computer is an animal. Every project is its own island. When an agent work
 - See who is working, waiting, stuck or done, on all your connected computers.
 - Click an animal to open its chat right next to the farm, and type there as usual.
 - Start a new chat in any project, on any computer. Stop, finish or archive one.
-- Pick what gets built on each island, from 20 buildings.
+- Pick what gets built on each island, from 20 buildings. Chats without a project get a big mix-up house of their own.
 - Move the islands around, or pop the farm out to a second screen.
 - Change the land: plains, deep forest, winter forest, ocean islands, autumn or cherry blossom, by day or night.
 
