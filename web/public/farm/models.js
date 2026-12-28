@@ -191,6 +191,7 @@ export function models(K) {
     flat,
     three,
     stock,
+    bent,
     WOOD,
     WDK,
     PLANK,
