@@ -157,12 +157,17 @@ const uN = { value: 0 },
   uT = { value: 0 },
   /* 0 up close, 1 with the whole farm in view */
   uZ = { value: 0 };
-/* a line sits a hair behind its own shape, so parts that touch do not leave slivers of line on each other */
-const behind = (s) => {
-  s.vertexShader = s.vertexShader.replace(
-    "#include <project_vertex>",
-    "#include <project_vertex>\ngl_Position.z+=.0005;",
-  );
+/* a line sits a hair behind its own shape, so parts that touch do not leave slivers of line on each other.
+   Animals want the line between an arm and a belly, so theirs comes forward: less than a line is wide, so it
+   never covers its own shape */
+const behind = (s, fur) => {
+  s.uniforms.uB = { value: fur ? -0.00013 : 0.0005 };
+  s.vertexShader =
+    "uniform float uB;\n" +
+    s.vertexShader.replace(
+      "#include <project_vertex>",
+      "#include <project_vertex>\ngl_Position.z+=uB;",
+    );
 };
 /* outlines dim with the scene at night and warm up near the campfire */
 const BRIGHT = new Set(Object.values(ANIMALS).map((a) => a.c)),
@@ -278,7 +283,8 @@ const [TOON, WHITE] = [true, false].map((bare) => {
   m.customProgramCacheKey = () => "toons" + (SNOW && !bare);
   return m;
 });
-const HULL = [false, true].map((bright) => {
+const HULL = [0, 1, 2, 3].map((i) => {
+  const bright = i % 2 == 1;
   const m = new T.MeshBasicMaterial({ side: T.BackSide, vertexColors: true });
   m.onBeforeCompile = (s) => {
     unroot(s);
@@ -288,7 +294,7 @@ const HULL = [false, true].map((bright) => {
     );
     swayOn(s);
     nightLine(s, bright ? ANIMALS.cow.c : "");
-    behind(s);
+    behind(s, i > 1);
   };
   m.customProgramCacheKey = () => "hulls" + bright;
   return m;
@@ -315,7 +321,12 @@ const hull = (c, w) =>
       behind(s);
     };
     m.customProgramCacheKey = () => "h" + BRIGHT.has(c);
-    return ink(m, c, Math.min(255, Math.round(w * 1000)), () => HULL[+BRIGHT.has(c)]);
+    return ink(
+      m,
+      c,
+      Math.min(255, Math.round(w * 1000)),
+      () => HULL[+BRIGHT.has(c) + (furry ? 2 : 0)],
+    );
   })());
 const hg = new WeakMap(),
   hullGeo = (g) => {
@@ -424,9 +435,23 @@ const box = (w, h, d, r = 0.12) =>
   );
 /* small balls need fewer facets to look round */
 const ell = (a, b, c) =>
-  memo("e" + [a, b, c], () => {
+  memo("e" + [a, b, c, furry], () => {
     const q = Math.max(a, b, c),
-      n = q < 0.06 ? 8 : q < 0.13 ? 12 : q < 0.3 ? 16 : q < 0.9 ? 24 : 30;
+      n = furry
+        ? q < 0.06
+          ? 12
+          : q < 0.3
+            ? 20
+            : 32
+        : q < 0.06
+          ? 8
+          : q < 0.13
+            ? 12
+            : q < 0.3
+              ? 16
+              : q < 0.9
+                ? 24
+                : 30;
     return new T.SphereGeometry(1, n, Math.round(n * 0.67)).scale(a, b, c);
   });
 const cyl = (a, b, h, n = Math.max(a, b) < 0.13 ? 12 : 24) =>
@@ -4788,6 +4813,233 @@ const dab = (p, [a, b, c], [x, y, z], d, s, col, seed = 0) => {
   m.castShadow = false;
   return m;
 };
+/* Faces are drawn on: x and y as seen from the front, laid onto the egg [size, middle], so a mouth follows
+   the cheeks and can neither stick out nor sink in */
+const onEgg = ([[a, b, c], [x, y, z]], px, py, lift) => {
+  const u = (px - x) / a,
+    v = (py - y) / b,
+    w = Math.sqrt(Math.max(0.01, 1 - u * u - v * v)),
+    n = V(u / a, v / b, w / c).normalize();
+  return [V(px, py, z + c * w).addScaledVector(n, lift), n];
+};
+const skin = (p, col, P, N, X) => {
+  const g = new T.BufferGeometry();
+  g.setAttribute("position", new T.Float32BufferAttribute(P, 3));
+  g.setAttribute("normal", new T.Float32BufferAttribute(N, 3));
+  g.setIndex(X);
+  const m = M(g, col, null, 0, p);
+  m.castShadow = false;
+  return m;
+};
+/* a brush line of half width w with round ends */
+const stroke = (p, egg, pts, w, col, lift = 0.012) => {
+  const L = pts.map(([x, y]) => onEgg(egg, x, y, lift)),
+    P = [],
+    N = [],
+    X = [],
+    row = ([q, n], t, k, far) => {
+      const s = n.clone().cross(t).normalize();
+      for (let j = -2; j <= 2; j++) {
+        P.push(
+          ...q
+            .clone()
+            .addScaledVector(t, far)
+            .addScaledVector(s, (j / 2) * w * k)
+            .addScaledVector(n, w * 0.5 * k * (1 - (j * j) / 4)),
+        );
+        N.push(...n);
+      }
+    };
+  L.forEach((q, i) => {
+    const t = L[Math.min(L.length - 1, i + 1)][0]
+      .clone()
+      .sub(L[Math.max(0, i - 1)][0])
+      .normalize();
+    if (!i) for (const e of [0, 0.4, 0.8, 1.2]) row(q, t, Math.sin(e), -w * Math.cos(e));
+    row(q, t, 1, 0);
+    if (i == L.length - 1)
+      for (const e of [1.2, 0.8, 0.4, 0]) row(q, t, Math.sin(e), w * Math.cos(e));
+  });
+  for (let i = 0; i + 5 < P.length / 3; i += 5)
+    for (let j = i; j < i + 4; j++) X.push(j, j + 5, j + 1, j + 1, j + 5, j + 6);
+  return skin(p, col, P, N, X);
+};
+/* a filled shape; its edge runs against the clock */
+const fill = (p, egg, pts, col, lift = 0.006) => {
+  const n = pts.length,
+    mid = [0, 1].map((k) => pts.reduce((q, e) => q + e[k], 0) / n),
+    P = [],
+    N = [],
+    X = [],
+    put = (x, y) => {
+      const [q, e] = onEgg(egg, x, y, lift);
+      P.push(...q);
+      N.push(...e);
+    };
+  put(...mid);
+  for (let j = 1; j <= 4; j++)
+    pts.forEach(([x, y], i) => {
+      put(mid[0] + ((x - mid[0]) * j) / 4, mid[1] + ((y - mid[1]) * j) / 4);
+      const o = 1 + (j - 1) * n,
+        k = (i + 1) % n;
+      if (j == 1) X.push(0, o + i, o + k);
+      else X.push(o - n + i, o + i, o + k, o - n + i, o + k, o - n + k);
+    });
+  return skin(p, col, P, N, X);
+};
+const span = (n, f) => Array.from({ length: n + 1 }, (_, i) => f(i / n));
+/* Mouths. egg: the part of the face it is on, y: where, w: half as wide as the closed line, lip: how far it
+   dips, two: a cat's double curve, open: half as wide as the open mouth, deep: how far that opens */
+const MOUTH = {
+  cow: {
+    egg: [
+      [0.42, 0.29, 0.24],
+      [0, 1.22, 0.42],
+    ],
+    y: 1.215,
+    w: 0.17,
+    lip: 0.055,
+    open: 0.115,
+    deep: 0.13,
+  },
+  cat: {
+    egg: [
+      [0.58, 0.49, 0.5],
+      [0, 1.34, 0],
+    ],
+    y: 1.27,
+    w: 0.125,
+    lip: 0.05,
+    two: 1,
+    open: 0.075,
+    deep: 0.13,
+  },
+  dog: {
+    egg: [
+      [0.27, 0.19, 0.2],
+      [0, 1.27, 0.45],
+    ],
+    y: 1.26,
+    w: 0.125,
+    lip: 0.045,
+    two: 1,
+    open: 0.08,
+    deep: 0.12,
+  },
+  bunny: {
+    egg: [
+      [0.54, 0.48, 0.48],
+      [0, 1.32, 0],
+    ],
+    y: 1.265,
+    w: 0.105,
+    lip: 0.04,
+    two: 1,
+    open: 0.09,
+    deep: 0.15,
+  },
+  frog: {
+    egg: [
+      [0.66, 0.43, 0.53],
+      [0, 1.28, 0],
+    ],
+    y: 1.29,
+    w: 0.35,
+    lip: 0.1,
+    open: 0.2,
+    deep: 0.14,
+  },
+  fox: {
+    egg: [
+      [0.195, 0.165, 0.33],
+      [0, 1.25, 0.42],
+    ],
+    y: 1.305,
+    w: 0.115,
+    lip: 0.045,
+    open: 0.08,
+    deep: 0.1,
+  },
+};
+const lipAt = (m, x) => {
+  const u = Math.min(1, Math.abs(x) / m.w);
+  return m.y - m.lip * (m.two ? Math.sin(PI * Math.min(1, u * 0.92 + 0.04)) : 1 - u * u);
+};
+function lips(p, k, c) {
+  const m = MOUTH[k];
+  /* the double curve is two lines that meet, so the point in the middle stays sharp */
+  for (const [a, b] of m.two
+    ? [
+        [-1, 0],
+        [0, 1],
+      ]
+    : [[-1, 1]])
+    stroke(
+      p,
+      m.egg,
+      span(m.two ? 12 : 22, (u) => {
+        const x = m.w * (a + (b - a) * u);
+        return [x, lipAt(m, x)];
+      }),
+      k == "frog" ? 0.024 : 0.019,
+      c,
+      0.014,
+    );
+}
+/* how far a mouth is open, 1 to 3; beaks are also there at 0 */
+function gape(p, k, c, n) {
+  if (k == "bird" || k == "penguin") {
+    const b = k == "bird",
+      g = G(p, 0, b ? 1.235 : 1.2, b ? 0.42 : 0.42);
+    g.rotation.x = 0.12 + n * 0.2;
+    M(
+      cone(b ? 0.115 : 0.1, b ? 0.33 : 0.26, 0.5),
+      b ? "#ffb347" : "#ff9a2e",
+      OD,
+      0.02,
+      g,
+      0,
+      0,
+      b ? 0.085 : 0.05,
+      PI / 2,
+    );
+    if (n)
+      M(ell(b ? 0.062 : 0.05, 0.022, 0.09), "#ff8f9f", null, 0, g, 0, b ? 0.042 : 0.034, 0.08, 0.2);
+    return;
+  }
+  const m = MOUTH[k],
+    w = m.open * [0, 0.86, 0.94, 1.06][n],
+    d = m.deep * [0, 0.62, 0.85, 1.15][n],
+    low = (u, q = 1) => [
+      -w * q * Math.cos(PI * u),
+      lipAt(m, w) - (d - (1 - q) * 0.07) * Math.sin(PI * u) ** 0.8,
+    ],
+    edge = [
+      ...span(20, (u) => low(u)),
+      ...span(14, (u) => {
+        const x = w * (1 - 2 * u);
+        return [x, lipAt(m, x)];
+      }).slice(1, -1),
+    ],
+    t = span(12, (u) => low(0.2 + 0.6 * u, 0.86)),
+    [x0, y0] = t[0];
+  fill(p, m.egg, edge, "#8a2f48");
+  fill(
+    p,
+    m.egg,
+    [...t, ...span(8, (u) => [-x0 * (1 - 2 * u), y0 + d * 0.16 * Math.sin(PI * u)]).slice(1, -1)],
+    "#ff8f9f",
+    0.01,
+  );
+  stroke(
+    p,
+    m.egg,
+    span(20, (u) => low(u)),
+    k == "bunny" ? 0.012 : 0.016,
+    c,
+    0.012,
+  );
+}
 const TINT = Object.fromEntries(KINDS.map((k) => [k, ANIMALS[k].t])),
   /* fur, for the ones that are not white */
   FUR = { frog: "#c3ecae", penguin: "#7f9ed2", fox: "#ffab78" },
@@ -4824,10 +5076,141 @@ const armG = (p, x, y, k, c) => {
   }
   return a;
 };
-function helmet(h, y, z, q, boss, c) {
+/* a strip of cloth lying on an egg: path and width go from its start (0) to its end (1) */
+function strap(p, egg, path, wide, col, line, w = 0.022, thick = 0.045, n = 8) {
+  const P = [],
+    X = [],
+    m = 10,
+    at = (t) => onEgg(egg, ...path(t), 0.008 + thick / 2);
+  for (let i = 0; i <= n; i++) {
+    const t = i / n,
+      [q, up] = at(t),
+      on = at(Math.min(1, t + 0.05))[0]
+        .sub(at(Math.max(0, t - 0.05))[0])
+        .normalize(),
+      side = up.clone().cross(on).normalize();
+    for (let j = 0; j < m; j++) {
+      const a = (j / m) * 2 * PI,
+        round = (x, e) => Math.sign(x) * Math.abs(x) ** e;
+      P.push(
+        ...q
+          .clone()
+          .addScaledVector(side, (round(Math.cos(a), 0.6) * wide(t)) / 2)
+          .addScaledVector(up, (round(Math.sin(a), 0.8) * thick) / 2),
+      );
+      const o = i * m,
+        k = (j + 1) % m;
+      if (i < n) X.push(o + j, o + k, o + m + j, o + k, o + m + k, o + m + j);
+      if (i == 0 && j > 1) X.push(0, j, j - 1);
+      if (i == n && j > 1) X.push(o, o + j - 1, o + j);
+    }
+  }
+  const g = new T.BufferGeometry();
+  g.setAttribute("position", new T.Float32BufferAttribute(P, 3));
+  g.setIndex(X);
+  g.computeVertexNormals();
+  return M(g, col, line, w, p);
+}
+/* A scarf: cloth with a fold in it, twice round the neck, a knot, and two ends with stripes and a fringe.
+   egg: the body it hangs on, r: how wide the neck is, sideways and forward */
+function scarf(b, egg, r, y, z, c, line, light) {
+  const g = G(b, 0, y, z),
+    round = (key, grow, high, tilt, turn) =>
+      memo("wrap" + [key, r, grow], () => {
+        const P = [],
+          X = [],
+          n = 40,
+          m = 12;
+        for (let i = 0; i < n; i++) {
+          const t = (i / n) * 2 * PI,
+            puff = 1 + 0.07 * Math.sin(3 * t + turn) + 0.05 * Math.sin(5 * t + turn * 2);
+          for (let j = 0; j < m; j++) {
+            const a = (j / m) * 2 * PI,
+              /* the fold runs round the outside */
+              q = puff * (j ? 1 : 0.76),
+              far = grow + 0.07 * q * Math.cos(a);
+            P.push(
+              Math.sin(t) * (r[0] + far),
+              high + tilt * Math.cos(t - turn) + 0.066 * puff * Math.sin(a),
+              Math.cos(t) * (r[1] + far),
+            );
+            const o = i * m,
+              e = ((i + 1) % n) * m,
+              k = (j + 1) % m;
+            X.push(o + j, e + j, o + k, o + k, e + j, e + k);
+          }
+        }
+        const g = new T.BufferGeometry();
+        g.setAttribute("position", new T.Float32BufferAttribute(P, 3));
+        g.setIndex(X);
+        g.computeVertexNormals();
+        return g;
+      });
+  /* it lies too flat for a normal line: the same shape in the dark, a touch lower and wider, draws it */
+  for (const [key, ...a] of [
+    ["low", 0.012, -0.025, 0.035, PI],
+    ["top", 0, 0.052, 0.026, 3.4],
+  ]) {
+    const w = round(key, ...a);
+    M(w, c, null, 0, g);
+    M(w, line, null, 0, g, 0, -0.013).scale.set(1.016, 1, 1.016);
+  }
+  /* the ends start under the knot */
+  const x = 0.15,
+    top = y - 0.03,
+    end = (x1, y1, w0, w1) => {
+      const path = (t) => [x + (x1 - x) * t, top + (y1 - top) * t],
+        wide = (t) => w0 + (w1 - w0) * t;
+      strap(b, egg, path, wide, c, line);
+      for (const t of [0.66, 0.82])
+        strap(
+          b,
+          egg,
+          (u) => path(t + 0.075 * u),
+          (u) => wide(t + 0.075 * u) + 0.006,
+          light,
+          null,
+          0,
+          0.052,
+          2,
+        );
+      for (const q of [-0.36, -0.12, 0.12, 0.36]) {
+        const dx = q * w1;
+        strap(
+          b,
+          egg,
+          (t) => [x1 + dx * (1 + 0.25 * t), y1 + 0.012 - 0.055 * t],
+          () => w1 * 0.17,
+          c,
+          line,
+          0.014,
+          0.03,
+          2,
+        );
+      }
+    };
+  end(0.05, y - 0.3, 0.1, 0.135);
+  end(0.24, y - 0.4, 0.105, 0.15);
+  const far = Math.sqrt(1 - (x / r[0]) ** 2) * r[1];
+  M(box(0.14, 0.19, 0.11, 0.045), c, line, 0.03, g, x, 0, far + 0.065, -0.12, 0.42, 0.16);
+}
+/* hats rest on the head, inside the ears: [up, forward, size, how much wider than long] */
+const HAT = {
+  cow: [1.775, 0, 0.26, 1.15],
+  cat: [1.735, 0, 0.245, 1.16],
+  bird: [1.58, 0.13, 0.23, 1],
+  dog: [1.7, 0, 0.28, 1.16],
+  bunny: [1.71, 0, 0.23, 1.12],
+  frog: [1.63, -0.2, 0.2, 1],
+  penguin: [1.6, 0.02, 0.275, 1.11],
+  fox: [1.72, 0, 0.23, 1.12],
+};
+function helmet(h, y, z, q, wide, boss, c, back = 0) {
   const w = boss ? "#fff" : "#ffd84d",
     o = boss ? c : OD,
     g = G(h, 0, y, z);
+  g.rotation.x = -back;
+  g.scale.x = wide;
   M(
     memo("hat" + q, () => new T.SphereGeometry(q, 24, 10, 0, PI * 2, 0, PI / 2)),
     w,
@@ -4842,15 +5225,44 @@ function helmet(h, y, z, q, boss, c) {
     0,
     g,
   );
-  M(cyl(q + 0.06, q + 0.08, 0.05, 28), boss ? c : "#ffc933", o, 0.028, g, 0, 0.01, 0);
-  M(ell(q * 0.8, 0.028, q * 0.62), boss ? c : "#ffc933", o, 0.028, g, 0, 0, q * 0.82, 0.12);
+  /* so close to the head a normal line would come loose from the brim: a wider dark plate inside it does it */
+  M(cyl(q - 0.01, q + 0.08, 0.1, 36), boss ? c : "#ffc933", null, 0, g, 0, 0.04, 0);
+  M(cyl(q + 0.106, q + 0.106, 0.026, 36), o, null, 0, g, 0, 0.004, 0);
+  M(ell(q * 0.8, 0.028, q * 0.62), boss ? c : "#ffc933", null, 0, g, 0, 0.008, q * 0.82, 0.12);
+  M(ell(q * 0.8 + 0.03, 0.014, q * 0.62 + 0.03), o, null, 0, g, 0, 0, q * 0.82, 0.12);
 }
-function animal(k, boss, zz) {
-  furry = true;
-  const a = animal0(k, boss, zz);
-  furry = false;
-  return a;
+/* The first of its kind is made part by part and kept aside. Everybody on the farm is a copy that shares its
+   shapes: that opens faster and takes less memory */
+const FIRST = {};
+function twin(key, make) {
+  const a = (FIRST[key] ??= (() => {
+      furry = true;
+      const a = make();
+      furry = false;
+      a.r.removeFromParent();
+      a.r.traverse((o) => o.isMesh && (o.geometry.userData.keep = true));
+      return a;
+    })()),
+    r = a.r.clone(),
+    was = [],
+    now = new Map();
+  a.r.traverse((o) => was.push(o));
+  let i = 0;
+  r.traverse((o) => now.set(was[i++], o));
+  sc.add(r);
+  const q = {};
+  for (const n in a) {
+    const v = a[n];
+    q[n] = Array.isArray(v)
+      ? v.map((o) => now.get(o))
+      : v.isVector3
+        ? v.clone()
+        : (now.get(v) ?? v);
+  }
+  for (const o of [q.ring, ...(q.zs || [])]) o.material = o.material.clone();
+  return q;
 }
+const animal = (k, boss) => twin(k + !!boss, () => animal0(k, boss));
 function animal0(k, boss, zz) {
   const r = G(sc),
     b = G(r),
@@ -4878,8 +5290,8 @@ function animal0(k, boss, zz) {
       y,
       z,
     );
-    M(ell(0.105, 0.105, 0.09), "#ffd23f", OD, 0.03, b, 0, y - 0.12, q + 0.09 + z);
-    M(box(0.1, 0.025, 0.03, 0.01), OD, null, 0, b, 0, y - 0.16, q + 0.17 + z);
+    M(ell(0.1, 0.1, 0.085), "#ffd23f", OD, 0.03, b, 0, y - 0.175, q + 0.07 + z);
+    M(box(0.09, 0.022, 0.03, 0.01), OD, null, 0, b, 0, y - 0.21, q + 0.143 + z);
   };
   if (k != "bird" && k != "penguin") {
     const B = [0.43, 0.46, 0.38];
@@ -4901,7 +5313,7 @@ function animal0(k, boss, zz) {
         { cat: "#ffeaf3", bunny: "#f1ecff" }[k] || "#fffdf4",
       );
     a.f = [-1, 1].map((q) => {
-      const f = G(b, q * 0.2, 0.13, 0.05);
+      const f = G(b, q * 0.2, 0.165, 0.05);
       M(
         ell(k == "frog" ? 0.19 : 0.16, 0.13, k == "bunny" ? 0.27 : 0.21),
         k == "fox" ? "#7a3a20" : fur,
@@ -4927,35 +5339,30 @@ function animal0(k, boss, zz) {
     dab(h, H, C, [0.52, 0.36, 0.72], 0.4, t, 1.4);
     dab(h, H, C, [-0.62, 0.42, -0.66], 0.6, t, 3);
     for (const q of [-1, 1]) dab(h, H, C, [q * 0.8, -0.22, 0.55], 0.17, BLUSH);
-    M(ell(0.42, 0.29, 0.24), t, c, o, h, 0, 1.2, 0.42);
-    M(
-      tube(
-        [
-          [-0.12, 1.085, 0.63],
-          [0, 1.045, 0.645],
-          [0.12, 1.085, 0.63],
-        ],
-        0.02,
-      ),
-      c,
-      null,
-      0,
-      h,
-    );
+    M(ell(...MOUTH.cow.egg[0]), t, c, o, h, ...MOUTH.cow.egg[1]);
+    lips(h, k, c);
     for (const q of [-1, 1]) {
-      M(cap(0.034, 0.09), c, null, 0, h, q * 0.13, 1.25, 0.652, -0.05);
+      fill(
+        h,
+        MOUTH.cow.egg,
+        span(15, (u) => [
+          q * 0.14 + 0.036 * Math.cos((u * 15 * PI) / 8),
+          1.315 + 0.052 * Math.sin((u * 15 * PI) / 8),
+        ]),
+        c,
+      );
       M(ell(0.25, 0.13, 0.1), "#fff", c, o, h, q * 0.7, 1.42, -0.02, 0, 0, -q * 0.35);
       M(ell(0.16, 0.07, 0.06), BLUSH, null, 0, h, q * 0.72, 1.415, 0.045, 0, 0, -q * 0.35);
       M(
         memo("horn" + q, () =>
           taper(
             [
-              [q * 0.36, 1.68, 0],
-              [q * 0.52, 1.86, 0],
-              [q * 0.58, 2.02, 0.02],
-              [q * 0.53, 2.18, 0.05],
+              [q * 0.44, 1.6, -0.02],
+              [q * 0.55, 1.8, -0.01],
+              [q * 0.62, 1.97, 0.01],
+              [q * 0.58, 2.13, 0.04],
             ],
-            0.135,
+            0.12,
             0.035,
             1,
             14,
@@ -4995,42 +5402,29 @@ function animal0(k, boss, zz) {
     M(ell(...H), "#fff", c, o, h, ...C);
     for (const q of [-1, 1]) {
       dab(h, H, C, [q * 0.72, -0.16, 0.66], 0.18, BLUSH);
-      M(cone(0.24, 0.74, 0.55), "#fff", c, o, h, q * 0.52, 1.76, 0, 0, 0, -q * 0.8);
-      M(cone(0.14, 0.48, 0.4), BLUSH, null, 0, h, q * 0.52, 1.745, 0.085, 0, 0, -q * 0.8);
+      M(cone(0.22, 0.72, 0.55), "#fff", c, o, h, q * 0.58, 1.73, 0, 0, 0, -q * 0.76);
+      M(cone(0.13, 0.46, 0.4), BLUSH, null, 0, h, q * 0.58, 1.715, 0.08, 0, 0, -q * 0.76);
       for (const y of [0, 1])
         M(
-          cap(0.018, 0.24),
+          memo("whisk" + q + y, () =>
+            taper(
+              [
+                [q * 0.46, 1.3 - y * 0.075, 0.27],
+                [q * 0.6, 1.325 - y * 0.12, 0.29],
+                [q * 0.77, 1.33 - y * 0.19, 0.24],
+              ],
+              0.02,
+              0.009,
+            ),
+          ),
           c,
           null,
           0,
           h,
-          q * 0.57,
-          1.3 - y * 0.12,
-          0.26,
-          0,
-          0,
-          PI / 2 + q * (y ? 0.25 : -0.05),
         );
     }
-    M(ell(0.055, 0.04, 0.035), d, null, 0, h, 0, 1.315, 0.5);
-    M(
-      memo("catm", () =>
-        tube(
-          [
-            [-0.16, 1.26, 0.485],
-            [-0.09, 1.17, 0.5],
-            [0, 1.25, 0.515],
-            [0.09, 1.17, 0.5],
-            [0.16, 1.26, 0.485],
-          ],
-          0.028,
-        ),
-      ),
-      c,
-      null,
-      0,
-      h,
-    );
+    M(ell(0.05, 0.036, 0.03), d, null, 0, h, 0, 1.325, 0.5);
+    lips(h, k, c);
     eyes(0.23, 1.43, 0.465, 0.097);
     a.tl = G(b, 0, 0.45, -0.3);
     M(
@@ -5077,28 +5471,10 @@ function animal0(k, boss, zz) {
       /* floppy ears */
       M(ell(0.15, 0.36, 0.22), t, c, o, h, q * 0.6, 1.38, -0.02, 0.05, 0, q * 0.3);
     }
-    M(ell(0.27, 0.19, 0.2), "#fff", c, 0.036, h, 0, 1.2, 0.46);
-    M(ell(0.1, 0.07, 0.06), d, null, 0, h, 0, 1.29, 0.64);
-    M(ell(0.075, 0.12, 0.04), "#ff8f9f", "#c04a5c", 0.018, h, 0.04, 1.03, 0.57, 0.15);
-    M(
-      memo("dogm", () =>
-        tube(
-          [
-            [-0.13, 1.13, 0.63],
-            [-0.06, 1.1, 0.655],
-            [0, 1.16, 0.66],
-            [0.06, 1.1, 0.655],
-            [0.13, 1.13, 0.63],
-          ],
-          0.02,
-        ),
-      ),
-      c,
-      null,
-      0,
-      h,
-    );
-    eyes(0.25, 1.48, 0.45, 0.108);
+    M(ell(...MOUTH.dog.egg[0]), "#fff", c, 0.036, h, ...MOUTH.dog.egg[1]);
+    M(ell(0.085, 0.058, 0.05), d, null, 0, h, 0, 1.36, 0.61);
+    lips(h, k, c);
+    eyes(0.255, 1.5, 0.44, 0.108);
     a.tl = G(b, 0, 0.55, -0.32);
     M(
       memo("dogt", () =>
@@ -5128,31 +5504,39 @@ function animal0(k, boss, zz) {
     M(ell(...H), "#fff", c, o, h, ...C);
     for (const q of [-1, 1]) {
       dab(h, H, C, [q * 0.76, -0.12, 0.62], 0.19, BLUSH);
-      const e = G(h, q * 0.36, 1.66, -0.04);
+      const e = G(h, q * 0.44, 1.61, -0.04);
       e.rotation.z = -q * 0.34;
       M(ell(0.145, 0.46, 0.1), "#fff", c, o, e, 0, 0.4, 0);
       M(ell(0.075, 0.33, 0.04), "#ffc3da", null, 0, e, 0, 0.4, 0.085);
     }
-    M(ell(0.055, 0.04, 0.035), "#f07fa6", null, 0, h, 0, 1.3, 0.49);
-    M(
-      memo("bunm", () =>
-        tube(
-          [
-            [-0.11, 1.2, 0.475],
-            [-0.05, 1.17, 0.49],
-            [0, 1.24, 0.495],
-            [0.05, 1.17, 0.49],
-            [0.11, 1.2, 0.475],
-          ],
-          0.02,
-        ),
-      ),
-      c,
-      null,
-      0,
-      h,
-    );
-    M(box(0.12, 0.11, 0.05, 0.02), "#fff", c, 0.018, h, 0, 1.13, 0.475);
+    M(ell(0.05, 0.036, 0.03), "#f07fa6", null, 0, h, 0, 1.325, 0.48);
+    {
+      const e = MOUTH.bunny,
+        low = span(12, (u) => [
+          -0.044 * Math.sign(Math.cos(PI * u)) * Math.abs(Math.cos(PI * u)) ** 0.5,
+          1.205 - 0.055 * Math.sin(PI * u) ** 0.5,
+        ]);
+      fill(
+        h,
+        e.egg,
+        [...low, [0.03, lipAt(e, 0.03)], [0, lipAt(e, 0)], [-0.03, lipAt(e, 0.03)]],
+        "#fff",
+        0.013,
+      );
+      stroke(h, e.egg, [[-0.04, lipAt(e, 0.04)], ...low, [0.04, lipAt(e, 0.04)]], 0.011, c, 0.014);
+      stroke(
+        h,
+        e.egg,
+        [
+          [0, 1.23],
+          [0, 1.165],
+        ],
+        0.006,
+        c,
+        0.014,
+      );
+    }
+    lips(h, k, c);
     eyes(0.23, 1.43, 0.435, 0.105);
     a.tl = G(b, 0, 0.42, -0.4);
     M(ell(0.17, 0.17, 0.16), "#fff", c, 0.036, a.tl);
@@ -5161,32 +5545,28 @@ function animal0(k, boss, zz) {
     const H = [0.66, 0.43, 0.53],
       C = [0, 1.28, 0];
     M(ell(...H), fur, c, o, h, ...C);
-    dab(h, H, C, [0, -0.62, 0.8], 0.5, "#f5ffe6");
+    /* the pale chin starts at the lips */
+    fill(
+      h,
+      [H, C],
+      [
+        ...span(24, (u) => [-0.35 * Math.cos(PI * u), 1.29 - 0.3 * Math.sin(PI * u) ** 0.8]),
+        ...span(20, (u) => [0.35 * (1 - 2 * u), lipAt(MOUTH.frog, 0.35 * (1 - 2 * u))]).slice(
+          1,
+          -1,
+        ),
+      ],
+      "#f5ffe6",
+      0.005,
+    );
     for (const q of [-1, 1]) {
       M(ell(0.21, 0.21, 0.2), fur, c, o, h, q * 0.4, 1.65, 0.1);
-      M(ell(0.15, 0.16, 0.08), "#fff", null, 0, h, q * 0.41, 1.67, 0.245);
+      if (!zz) dab(h, [0.21, 0.21, 0.2], [q * 0.4, 1.65, 0.1], [q * 0.08, 0.12, 1], 0.78, "#fff");
       dab(h, H, C, [q * 0.82, -0.12, 0.6], 0.15, BLUSH);
       M(ell(0.02, 0.025, 0.02), d, null, 0, h, q * 0.06, 1.35, 0.525);
     }
-    M(
-      memo("frm", () =>
-        tube(
-          [
-            [-0.36, 1.27, 0.43],
-            [-0.2, 1.18, 0.5],
-            [0, 1.15, 0.52],
-            [0.2, 1.18, 0.5],
-            [0.36, 1.27, 0.43],
-          ],
-          0.025,
-        ),
-      ),
-      c,
-      null,
-      0,
-      h,
-    );
-    eyes(0.41, 1.67, 0.29, 0.1);
+    lips(h, k, c);
+    eyes(0.413, 1.672, 0.29, 0.1);
     a.tl = G(b, 0, 0.4, -0.36);
   }
   if (k == "fox") {
@@ -5195,27 +5575,12 @@ function animal0(k, boss, zz) {
     M(ell(...H), fur, c, o, h, ...C);
     for (const q of [-1, 1]) {
       dab(h, H, C, [q * 0.62, -0.42, 0.72], 0.4, "#fffdf4");
-      M(cone(0.25, 0.68, 0.5), fur, c, o, h, q * 0.44, 1.84, 0, 0, 0, -q * 0.42);
-      M(cone(0.14, 0.42, 0.4), "#7a3a20", null, 0, h, q * 0.435, 1.8, 0.08, 0, 0, -q * 0.42);
+      M(cone(0.245, 0.76, 0.5), fur, c, o, h, q * 0.572, 1.73, 0, 0, 0, -q * 0.62);
+      M(cone(0.125, 0.42, 0.4), "#7a3a20", null, 0, h, q * 0.595, 1.74, 0.075, 0, 0, -q * 0.62);
     }
-    M(cone(0.2, 0.36, 0.8), "#fffdf4", c, 0.034, h, 0, 1.2, 0.56, PI / 2 + 0.1);
-    M(ell(0.085, 0.07, 0.07), "#4a2212", null, 0, h, 0, 1.2, 0.745);
-    M(
-      memo("foxm", () =>
-        tube(
-          [
-            [-0.13, 1.09, 0.5],
-            [0, 1.045, 0.54],
-            [0.13, 1.09, 0.5],
-          ],
-          0.02,
-        ),
-      ),
-      c,
-      null,
-      0,
-      h,
-    );
+    M(ell(...MOUTH.fox.egg[0]), "#fffdf4", c, 0.034, h, ...MOUTH.fox.egg[1]);
+    M(ell(0.075, 0.06, 0.06), "#4a2212", null, 0, h, 0, 1.365, 0.66);
+    lips(h, k, c);
     eyes(0.27, 1.44, 0.435, 0.1);
     a.tl = G(b, 0, 0.42, -0.32);
     M(
@@ -5239,7 +5604,7 @@ function animal0(k, boss, zz) {
       0,
       0,
       0,
-      -1.15,
+      -0.85,
     );
     M(
       memo(
@@ -5263,7 +5628,7 @@ function animal0(k, boss, zz) {
       0,
       0,
       0,
-      -1.15,
+      -0.85,
     );
   }
   if (k == "penguin") {
@@ -5271,7 +5636,7 @@ function animal0(k, boss, zz) {
       H = [0.5, 0.45, 0.45],
       C = [0, 1.3, 0.02];
     a.f = [-1, 1].map((q) => {
-      const f = G(b, q * 0.2, 0.08, 0.1);
+      const f = G(b, q * 0.2, 0.1, 0.1);
       M(ell(0.17, 0.07, 0.22), "#ffa53d", OD, 0.028, f);
       return f;
     });
@@ -5285,59 +5650,54 @@ function animal0(k, boss, zz) {
       dab(h, H, C, [q * 0.74, -0.3, 0.66], 0.14, BLUSH);
     }
     dab(h, H, C, [0, -0.35, 0.92], 0.42, "#ffffff");
-    M(cone(0.12, 0.26, 0.7), "#ffa53d", OD, 0.028, h, 0, 1.24, 0.53, PI / 2 + 0.08);
+    M(cone(0.135, 0.34, 0.6), "#ffa53d", OD, 0.028, h, 0, 1.27, 0.505, PI / 2 + 0.1);
     eyes(0.19, 1.39, 0.415, 0.09);
-    M(
-      memo("pscf", () => new T.TorusGeometry(0.33, 0.085, 8, 28).rotateX(PI / 2)),
-      "#ff6f61",
-      "#a83a30",
-      0.028,
-      b,
-      0,
-      0.97,
-      0.02,
-    );
-    M(ell(0.085, 0.2, 0.045), "#ff6f61", "#a83a30", 0.026, b, 0.2, 0.8, 0.41, -0.2, 0, 0.18);
+    scarf(b, [B, [0, 0.6, 0]], [0.365, 0.355], 0.95, 0.02, "#ff6f61", "#a83a30", "#ffe9dc");
   }
   if (k == "bird") {
     const H = [0.33, 0.52, 0.33],
       C = [0, 1.18, 0.14];
     a.f = [-1, 1].map((q) => {
-      const f = G(b, q * 0.18, 0.07, 0.08);
+      const f = G(b, q * 0.18, 0.085, 0.08);
       M(ell(0.14, 0.055, 0.19), OR, OD, 0.025, f);
       return f;
     });
     M(ell(0.47, 0.42, 0.55), "#fff", c, o, b, 0, 0.55, 0);
-    a.tl = G(b, 0, 0.68, -0.42);
-    M(cone(0.22, 0.56, 0.5), "#fff", c, o, a.tl, 0, 0.12, -0.16, -0.9);
+    a.tl = G(b, 0, 0.66, -0.44);
+    M(cone(0.2, 0.68, 0.45), "#fff", c, o, a.tl, 0, 0.2, -0.17, -0.68);
     for (const q of [-1, 1])
-      M(cone(0.13, 0.4, 0.5), t, c, 0.034, a.tl, q * 0.15, 0.03, -0.13, -1.05, 0, -q * 0.35);
+      M(cone(0.14, 0.6, 0.45), "#fff", c, 0.034, a.tl, q * 0.15, 0.13, -0.12, -0.72, 0, -q * 0.58);
     M(ell(...H), "#fff", c, o, h, ...C);
-    for (const q of [-1, 1]) dab(h, H, C, [q * 0.8, 0.2, 0.55], 0.24, BLUSH);
-    M(cone(0.15, 0.38, 0.75), OR, OD, 0.03, h, 0, 1.31, 0.58, PI / 2 + 0.06);
-    M(cone(0.1, 0.24, 0.6), "#ffb347", OD, 0.025, h, 0, 1.215, 0.52, PI / 2 + 0.3);
-    eyes(0.19, 1.45, 0.385, 0.075);
-    M(
-      memo("scf", () => new T.TorusGeometry(0.31, 0.075, 8, 28).rotateX(PI / 2)),
+    for (const q of [-1, 1]) dab(h, H, C, [q * 0.82, -0.02, 0.5], 0.2, BLUSH);
+    M(cone(0.16, 0.45, 0.62), OR, OD, 0.03, h, 0, 1.31, 0.54, PI / 2 + 0.08);
+    eyes(0.185, 1.43, 0.375, 0.075);
+    scarf(
+      b,
+      [
+        [0.47, 0.42, 0.55],
+        [0, 0.55, 0],
+      ],
+      [0.335, 0.34],
+      0.89,
+      0.1,
       c,
       OD,
-      0.028,
-      b,
-      0,
-      0.9,
-      0.1,
+      "#fff3da",
     );
-    M(ell(0.075, 0.17, 0.035), c, OD, 0.028, b, 0.17, 0.76, 0.46, -0.35, 0, 0.25);
   }
-  if (!zz)
-    helmet(
-      h,
-      { bird: 1.6, frog: 1.6, penguin: 1.66, bunny: 1.7 }[k] ?? 1.73,
-      k == "bird" ? 0.12 : k == "frog" ? -0.02 : 0,
-      { bird: 0.27, frog: 0.26, bunny: 0.29, penguin: 0.31 }[k] ?? 0.33,
-      boss,
-      c,
-    );
+  if (!zz) helmet(h, ...HAT[k], boss, c, k == "frog" ? 0.3 : 0);
+  /* the open mouths, one of them shown at a time */
+  a.mo = [];
+  if (zz) {
+    if (!MOUTH[k]) gape(h, k, c, 0);
+  } else
+    a.mo = [0, 1, 2, 3].map((n) => {
+      const g = G(h);
+      if (n || !MOUTH[k]) gape(g, k, c, n);
+      bake(g, new Set());
+      g.visible = false;
+      return g;
+    });
   const ax = k == "bird" ? 0.47 : k == "penguin" ? 0.46 : 0.42;
   a.al = armG(b, -ax, 0.8, k, c);
   a.ar = armG(b, ax, 0.8, k, c);
@@ -5352,7 +5712,7 @@ function animal0(k, boss, zz) {
     q.visible = false;
   }
   if (boss) {
-    const q = (a.clip = G(a.al, 0, -0.36, 0.12));
+    const q = (a.clip = G(a.al, 0, { bird: -0.55, penguin: -0.61 }[k] ?? -0.47, 0.15));
     M(box(0.42, 0.05, 0.52, 0.02), "#fff", c, 0.035, q);
     M(box(0.18, 0.06, 0.1, 0.02), c, null, 0, q, 0, 0.03, -0.2);
     for (const z of [-0.05, 0.06, 0.17])
@@ -5379,7 +5739,7 @@ function animal0(k, boss, zz) {
   const none = new Set();
   if (zz) a.eg.removeFromParent();
   else bake(a.eg, none);
-  bake(h, new Set([a.eg]));
+  bake(h, new Set([a.eg, ...a.mo]));
   bake(hm, none);
   bake(a.stk, none);
   if (a.clip) bake(a.clip, none);
@@ -5401,9 +5761,14 @@ const zT3 = cvs(96, 96, (g) => {
   g.fillStyle = "#fff";
   g.fillText("z", 48, 68);
 });
-function sleeper(k) {
-  const a = animal(k, 0, 1),
-    /* the newer ones curl up like a cat or a bird */
+const sleeper = (k) =>
+  twin(k + "asleep", () => {
+    const a = animal0(k, 0, 1);
+    curl(k, a);
+    return a;
+  });
+function curl(k, a) {
+  const /* the newer ones curl up like a cat or a bird */
     as = LIKE[k] || k,
     fur = FUR[k] || "#fff",
     d = k == "bird" ? OD : ANIMALS[k].d,
@@ -5433,23 +5798,31 @@ function sleeper(k) {
   P.rotation.set(...tilt);
   a.h.position.set(-hc2[0], -hc2[1], -hc2[2]);
   P.add(a.h);
-  const eye = (x, y, z, s = 0.1) =>
-    M(
-      memo("ce" + s, () => new T.TorusGeometry(s, 0.026, 6, 14, PI).rotateZ(PI)),
-      c,
-      null,
-      0,
+  /* closed eyes, drawn where the open ones are */
+  const [ex, ey, er, ...egg] = {
+    cow: [0.27, 1.55, 0.095, [0.6, 0.52, 0.52], [0, 1.36, 0]],
+    cat: [0.23, 1.45, 0.085, [0.58, 0.49, 0.5], [0, 1.34, 0]],
+    bird: [0.18, 1.45, 0.062, [0.33, 0.52, 0.33], [0, 1.18, 0.14]],
+    dog: [0.255, 1.51, 0.09, [0.58, 0.49, 0.5], [0, 1.34, 0]],
+    bunny: [0.23, 1.45, 0.085, [0.54, 0.48, 0.48], [0, 1.32, 0]],
+    frog: [0.41, 1.66, 0.1, [0.21, 0.21, 0.2], [0.4, 1.65, 0.1]],
+    penguin: [0.19, 1.41, 0.07, [0.5, 0.45, 0.45], [0, 1.3, 0.02]],
+    fox: [0.27, 1.46, 0.085, [0.6, 0.47, 0.49], [0, 1.33, 0]],
+  }[k];
+  for (const q of [-1, 1])
+    stroke(
       a.h,
-      x,
-      y,
-      z,
+      [egg[0], [q * egg[1][0], egg[1][1], egg[1][2]]],
+      span(12, (u) => [q * ex - er * Math.cos(PI * u), ey - er * 0.75 * Math.sin(PI * u)]),
+      0.021,
+      k == "fox" ? "#6b2d16" : c,
+      0.018,
     );
   if (k == "cow") {
     M(ell(0.86, 0.5, 0.66), "#fff", c, o, bd, 0.1, 0.42, -0.05);
     dab(bd, [0.86, 0.5, 0.66], [0.1, 0.42, -0.05], [0.62, 0.62, 0.45], 0.42, "#bfe6ff", 1);
     dab(bd, [0.86, 0.5, 0.66], [0.1, 0.42, -0.05], [-0.1, 0.8, -0.55], 0.4, "#bfe6ff", 3);
     for (const x of [-0.52, 0.3]) M(ell(0.2, 0.13, 0.27), "#fff", c, o, bd, x, 0.12, 0.72);
-    M(ell(0.2, 0.12, 0.2), "#fff", c, o, bd, 0.86, 0.12, 0.3);
     a.tail = G(bd, 0.8, 0.36, -0.25);
     M(
       tube(
@@ -5467,12 +5840,12 @@ function sleeper(k) {
       a.tail,
     );
     M(ell(0.11, 0.08, 0.13), c, d, 0.03, a.tail, 0, -0.23, 0.68);
-    for (const q of [-1, 1]) eye(q * 0.27, 1.56, 0.46);
   }
   if (as == "cat") {
     M(ell(0.8, 0.44, 0.66), fur, c, o, bd, 0.08, 0.4, -0.06);
     M(ell(0.46, 0.36, 0.4), fur, c, o, bd, 0.5, 0.34, 0.16);
-    M(ell(0.17, 0.11, 0.22), k == "fox" ? "#7a3a20" : fur, c, o, bd, 0.12, 0.12, 0.66);
+    /* cats and foxes keep their paws under their tail */
+    if (k != "cat" && k != "fox") M(ell(0.17, 0.11, 0.22), fur, c, o, bd, 0.12, 0.12, 0.66);
     if (k == "dog")
       dab(bd, [0.8, 0.44, 0.66], [0.08, 0.4, -0.06], [0.3, 0.8, 0.1], 0.55, TINT.dog, 2);
     a.tail = G(bd, 0.82, 0.18, -0.1);
@@ -5480,7 +5853,7 @@ function sleeper(k) {
       M(
         taper(
           [
-            [0, 0, 0],
+            [-0.16, 0.04, 0],
             [0.16, -0.02, 0.3],
             [0.02, 0, 0.62],
             [-0.2, 0.02, 0.76],
@@ -5501,10 +5874,10 @@ function sleeper(k) {
       M(
         taper(
           [
-            [0, 0, 0],
-            [0.16, 0.06, 0.42],
-            [-0.16, 0.08, 0.84],
-            [-0.5, 0.08, 0.95],
+            [-0.2, 0.06, 0],
+            [0.2, 0.05, 0.42],
+            [-0.02, 0.06, 0.9],
+            [-0.36, 0.06, 1.05],
           ],
           0.14,
           0.27,
@@ -5517,7 +5890,7 @@ function sleeper(k) {
         0.045,
         a.tail,
       );
-      M(ell(0.42, 0.25, 0.25), "#fffdf4", c, 0.04, a.tail, -0.72, 0.08, 0.95, 0, 0.1);
+      M(ell(0.42, 0.25, 0.25), "#fffdf4", c, 0.04, a.tail, -0.58, 0.06, 1.06, 0, 0.1);
     }
     if (k == "cat")
       M(
@@ -5536,12 +5909,6 @@ function sleeper(k) {
         0.045,
         a.tail,
       );
-    const [ex, ey, ez2] = {
-      frog: [0.41, 1.67, 0.33],
-      bunny: [0.23, 1.42, 0.445],
-      fox: [0.27, 1.43, 0.445],
-    }[k] || [0.23, 1.44, 0.475];
-    for (const q of [-1, 1]) eye(q * ex, ey, ez2, 0.09);
   }
   if (as == "bird") {
     M(ell(0.72, 0.54, 0.74), fur, c, o, bd, 0, 0.47, -0.08);
@@ -5549,28 +5916,40 @@ function sleeper(k) {
     for (const q of [-1, 1])
       M(ell(0.13, 0.3, 0.42), fur, c, 0.035, bd, q * 0.68, 0.48, -0.1, 0.2, q * 0.12, 0);
     a.tail = G(bd, 0, 0.5, -0.72);
-    M(cone(0.22, 0.5, 0.55), fur, c, o, a.tail, 0, 0.08, -0.12, -1.15);
-    for (const q of [-1, 1])
-      if (k == "bird") eye(q * 0.17, 1.4, 0.435, 0.075);
-      else eye(q * 0.19, 1.37, 0.45, 0.075);
+    M(cone(0.22, 0.56, 0.5), fur, c, o, a.tail, 0, 0.2, -0.08, -0.75);
   }
-  const ht = {
-      cow: 1.8,
-      cat: 1.74,
-      bird: 1.6,
-      dog: 1.74,
-      bunny: 1.72,
-      frog: 1.62,
-      penguin: 1.66,
-      fox: 1.72,
-    }[k],
-    cs = { cow: 1, cat: 0.95, bird: 0.66, bunny: 0.78, frog: 0.72, penguin: 0.9 }[k] ?? 0.95,
-    cp = (a.cap = G(a.h, k == "bird" ? 0 : 0.04, ht - 0.06, k == "bird" ? 0.12 : 0));
-  cp.scale.setScalar(cs);
+  /* the nightcap: its cuff stays put, the rest sways and hangs back between the ears */
+  const [hy, hz, hq, wide] = HAT[k],
+    cuff = G(a.h, 0, hy, hz);
+  cuff.rotation.x = k == "frog" ? -0.3 : 0;
+  cuff.scale.x = wide;
+  M(
+    memo("cuff" + k, () => new T.TorusGeometry(hq + 0.045, 0.075, 8, 28).rotateX(PI / 2)),
+    "#fff",
+    null,
+    0,
+    cuff,
+    0,
+    0.03,
+    0,
+  );
+  M(
+    memo("cuff2" + k, () => new T.TorusGeometry(hq + 0.057, 0.077, 8, 28).rotateX(PI / 2)),
+    d,
+    null,
+    0,
+    cuff,
+    0,
+    0.006,
+    0,
+  );
+  const cp = (a.cap = G(a.h, 0, hy + 0.03, hz));
+  cp.rotation.y = 1.1;
+  cp.scale.setScalar((hq + 0.045) / 0.34);
   M(
     taper(
       [
-        [0, -0.05, 0],
+        [0, -0.1, 0],
         [0.03, 0.26, 0],
         [0.22, 0.52, 0],
         [0.5, 0.5, 0.04],
@@ -5580,27 +5959,24 @@ function sleeper(k) {
       0.07,
       1,
       16,
+      16,
     ),
     c,
     d,
     0.035,
     cp,
   );
-  M(
-    memo("ncr", () => new T.TorusGeometry(0.33, 0.09, 8, 24).rotateX(PI / 2)),
-    "#fff",
-    d,
-    0.03,
-    cp,
-  );
   M(ell(0.13, 0.13, 0.13), "#fff", d, 0.03, cp, 0.7, 0.2, 0.09);
-  const nz = { cow: [0.16, 1.2, 0.7], cat: [0.06, 1.24, 0.56], bird: [0.04, 1.26, 0.78] }[k] ||
-    {
-      frog: [0.08, 1.28, 0.56],
-      penguin: [0.04, 1.2, 0.66],
-      fox: [0.04, 1.2, 0.8],
-      dog: [0.05, 1.26, 0.68],
-    }[k] || [0.06, 1.24, 0.56];
+  const nz = {
+    cow: [0.16, 1.3, 0.67],
+    cat: [0.05, 1.3, 0.53],
+    bird: [0.04, 1.27, 0.76],
+    dog: [0.05, 1.33, 0.66],
+    bunny: [0.05, 1.3, 0.51],
+    frog: [0.08, 1.33, 0.54],
+    penguin: [0.04, 1.24, 0.68],
+    fox: [0.05, 1.34, 0.71],
+  }[k];
   a.bbl = G(a.h, ...nz);
   M(
     ell(0.2, 0.2, 0.2),
@@ -5647,7 +6023,6 @@ function sleeper(k) {
   bake(cp, no);
   bake(bd, no);
   bake(a.h, new Set([cp, a.bbl]));
-  return a;
 }
 function doze(a) {
   const t = time * 0.27 + a.ph,
@@ -6227,10 +6602,11 @@ const NECK = { cow: 0.98, cat: 0.96, bird: 0.86, frog: 0.94, penguin: 0.94 },
     ft: 0,
     eye: 1,
     tail: 1,
+    mo: 0,
   });
 /* sitting down, on the ground or on something h high */
 const sit = (P, h = 0, k = 1) => {
-  P.y += (h - 0.14) * k;
+  P.y += (h ? h - 0.14 : -0.1) * k;
   P.f0 = P.f1 = 0.27 * k;
   P.u0 = P.u1 = 0.07 * k;
   P.ft = -0.95 * k;
@@ -6281,7 +6657,7 @@ const ACT = {
     (P, u, t) => {
       const k = bump(u, 0.04, 0.2, 0.78, 0.95);
       P.wx = -2.75 * k + Math.sin(t * 19) * 0.13 * k;
-      P.wz = 0.22 + 0.62 * k;
+      P.wz = 0.22 + 0.85 * k;
       P.hz = -0.2 * k;
       P.hy = 0.16 * k;
       P.rz = 0.04 * k;
@@ -6292,10 +6668,11 @@ const ACT = {
     (P, u) => {
       const k = bump(u, 0.05, 0.35, 0.62, 0.88);
       P.hx = -0.32 * k;
-      P.lx = -2.15 * k;
-      P.lz = -0.22 + 0.5 * k;
+      P.lx = -1.72 * k;
+      P.lz = -0.22 + 0.45 * k;
       P.sq = 1 + 0.06 * k;
       P.eye = 1 - 0.95 * bump(u, 0.12, 0.25, 0.75, 0.9);
+      P.mo = 1.1 * bump(u, 0.1, 0.35, 0.62, 0.85);
     },
   ],
   tap: [
@@ -6318,6 +6695,7 @@ const ACT = {
     (P, u) => {
       leap(P, (u - 0.1) / 0.6, 0.3);
       P.lx = P.wx = -1.1 * bump(u, 0.1, 0.25, 0.5, 0.7);
+      P.mo = 0.6 * bump(u, 0.1, 0.25, 0.7, 0.95);
     },
   ],
   chew: [
@@ -6330,6 +6708,7 @@ const ACT = {
       P.hz = Math.sin(t * 4.2) * 0.06 * k;
       P.lx = P.wx = -0.35 * k;
       P.tail = 1 + k;
+      P.mo = Math.max(0, Math.sin(t * 8.5)) * 0.45 * k;
     },
   ],
   groom: [
@@ -6339,8 +6718,8 @@ const ACT = {
         w = Math.sin(t * 6.2),
         up = ez((u - 0.45) / 0.12);
       sit(P, 0, k);
-      P.wx = (-1.95 - 0.55 * up + w * (0.13 + 0.2 * up)) * k;
-      P.wz = 0.22 - 0.5 * k;
+      P.wx = (-1.9 - 0.35 * up + w * (0.13 + 0.12 * up)) * k;
+      P.wz = 0.22 + 0.38 * k;
       P.hx = (0.16 + w * 0.07) * k;
       P.hz = (0.12 + 0.12 * up) * k;
       P.eye = 1 - 0.92 * k;
@@ -6365,6 +6744,7 @@ const ACT = {
     (P, u, t) => {
       const k = bump(u, 0, 0.1, 0.88, 1);
       P.tail = 1 + 5 * k;
+      P.mo = 0.65 * k;
       P.ry = Math.sin(t * 11) * 0.09 * k;
       P.hx = -0.14 * k;
       P.hz = Math.sin(t * 2.4) * 0.16 * k;
@@ -6383,6 +6763,7 @@ const ACT = {
       P.rz = 0.34 * f;
       P.ry = -0.5 * f;
       P.lx = P.wx = -1.2 * f;
+      P.mo = 0.6 * f;
     },
   ],
   croak: [
@@ -6396,6 +6777,7 @@ const ACT = {
       P.sq = 1 - 0.05 * k + 0.09 * q;
       P.hx = -0.12 * q;
       P.eye = 1 - 0.85 * q;
+      P.mo = q;
     },
   ],
   leapfrog: [
@@ -6405,6 +6787,8 @@ const ACT = {
       leap(P, (u - 0.12) / 0.7, 0.85);
       const f = bump(u, 0.26, 0.36, 0.55, 0.7);
       P.lx = P.wx = -2.4 * f;
+      P.lz = -0.22 - 0.75 * f;
+      P.wz = 0.22 + 0.75 * f;
       P.f0 = P.f1 = -0.22 * f;
     },
   ],
@@ -6431,6 +6815,7 @@ const ACT = {
       P.y = 0.1 * k + Math.sin(t * 13) * 0.025 * k;
       P.hx = -0.16 * k;
       P.sq = 1 + 0.05 * k;
+      P.mo = 0.7 * k;
     },
   ],
 };
@@ -6469,6 +6854,8 @@ function pastime(P, a, dt) {
   const u = a.actT / now[0];
   if (u < 1) now[1](P, u, a.actT, a);
 }
+/* a talking mouth: words, and a breath between them */
+const chat = (t) => Math.max(0, Math.sin(t * 13) * 0.5 + Math.sin(t * 7.3) * 0.35 + 0.12);
 /* round the fire: somebody talks, the rest listen, warm up, toast something or laugh */
 function fireside(P, a) {
   const L = A.filter((q) => q.meet && q.st == "talk"),
@@ -6489,6 +6876,7 @@ function fireside(P, a) {
     P.hz = Math.sin(t * 2.3) * 0.1;
     P.hy = Math.sin(t * 1.1) * 0.45;
     P.rz = Math.sin(t * 2.05) * 0.03;
+    P.mo = chat(t);
     return;
   }
   if (who && who != a) {
@@ -6521,6 +6909,7 @@ function fireside(P, a) {
     P.y += Math.abs(Math.sin(t * 11)) * 0.045 * ha;
     P.hx -= 0.2 * ha;
     P.eye = 1 - 0.9 * ha;
+    P.mo = 0.9 * ha;
   }
 }
 function pose(a, dt) {
@@ -6555,12 +6944,13 @@ function pose(a, dt) {
     P.ry = P.hy * 0.25;
     P.wx = -1.5 * k + Math.sin(t * 8) * 0.12 * k;
     P.wz = 0.22 + 0.2 * k;
+    P.mo = chat(t) * k;
     P.u1 = Math.max(0, Math.sin(t * 7)) * 0.07 * (1 - k);
   }
   if (a.cr) {
     P.lx = P.wx = -PI * 0.93;
-    P.lz = -0.1;
-    P.wz = 0.1;
+    P.lz = -0.95;
+    P.wz = 0.95;
     P.sq *= 0.985;
   }
   if (a.hmr) {
@@ -6569,7 +6959,9 @@ function pose(a, dt) {
       up = u < 0.55 ? ez(u / 0.55) : u < 0.66 ? 1 - (u - 0.55) / 0.11 : 0,
       hit = u >= 0.66 ? Math.exp(-(u - 0.66) * 16) : 0;
     q = 40;
-    P.wx = -0.95 - 1.35 * up;
+    /* never so far back that the hammer meets an ear */
+    P.wx = -0.5 - 1.05 * up;
+    a.hm.rotation.y = 0.5 * up;
     P.wz = 0.3 + 0.62 * up;
     P.lx = -0.85;
     P.lz = -0.1;
@@ -6585,9 +6977,10 @@ function pose(a, dt) {
     leap(P, u / 0.24, 0.42);
     leap(P, (u - 0.24) / 0.24, 0.42);
     P.wx = -2.75;
-    P.wz = 0.85 + Math.sin(t * 11) * 0.3;
+    P.wz = 1.1 + Math.sin(t * 11) * 0.27;
     P.lx = u < 0.48 ? -1.4 : -0.1;
     P.lz = u < 0.48 ? -0.7 : -0.35;
+    P.mo = 0.25 + 0.6 * Math.max(0, Math.sin(t * 8));
     P.hz = Math.sin(t * 2.1) * 0.09;
     P.hx = -0.1;
   }
@@ -6600,10 +6993,12 @@ function pose(a, dt) {
     P.wz = 0.95;
     P.hx = -0.15;
     P.eye = (t * 0.675) % 1 < 0.5 ? 0.1 : 1;
+    P.mo = 0.8;
   }
   const C = (a.c ??= REST()),
     k = 1 - Math.exp(-dt * q);
   for (const n in P) C[n] += (P[n] - C[n]) * k;
+  C.mo += (P.mo - C.mo) * (1 - Math.exp(-dt * 24));
   a.b.position.y = C.y;
   a.b.rotation.set(C.rx, C.ry, C.rz);
   a.b.scale.set(1 / Math.sqrt(C.sq), C.sq, 1 / Math.sqrt(C.sq));
@@ -6622,6 +7017,10 @@ function pose(a, dt) {
   a.tl.rotation.y =
     Math.sin(t * (a.k == "bird" ? 5 : 2.2)) * (a.k == "bird" ? 0.16 : 0.45) * C.tail;
   a.eg.scale.y = Math.min(C.eye, (time * 0.31 + a.ph) % 1 < 0.035 ? 0.12 : 1);
+  /* dogs always have their mouth a little open */
+  const mo = Math.max(C.mo, a.k == "dog" ? 0.2 : 0),
+    wide = mo < 0.12 ? 0 : mo < 0.4 ? 1 : mo < 0.75 ? 2 : 3;
+  a.mo.forEach((g, i) => (g.visible = i == wide));
   a.hm.visible = !!a.hmr;
   if (a.clip) a.clip.visible = a.st == "boss";
   if (a.stk) a.stk.visible = a.st == "talk" && !!a.stick;
