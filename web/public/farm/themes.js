@@ -27,6 +27,10 @@ const plains = {
   cloud: ["#ffffff", "#c3cfe8"],
   water: ["#ecd3a0", "#a6e4f7", "#74cdf0", "#4fb4e4"],
   butterflies: true,
+  finds: [
+    ["picnic", 0.5],
+    ["hive", 0.6],
+  ],
 };
 export const THEMES = {
   plains,
@@ -49,6 +53,11 @@ export const THEMES = {
     leafLine: "#1f4a2b",
     trees: 6,
     mushrooms: true,
+    finds: [
+      ["log", 0.6],
+      ["ferns", 1.5],
+      ["mushrooms", 1.6],
+    ],
     flowers: [
       ["#ffffff", "#eaf6ff"],
       ["#c9b2ff", "#dfd0ff"],
@@ -85,7 +94,12 @@ export const THEMES = {
     water: ["#e9f3fb", "#cfeafa", "#b5ddf4", "#9dcfee"],
     falls: "snow",
     butterflies: false,
-    snowmen: true,
+    finds: [
+      ["fort", 0.35],
+      ["snowman", 0.75],
+      ["sled", 0.4],
+      ["heap", 1.3],
+    ],
   },
   ocean: {
     ...plains,
@@ -114,7 +128,11 @@ export const THEMES = {
     ],
     water: ["#f9e8c0", "#a9ecee", "#6fdce2", "#3fc3d3"],
     sea: true,
-    shells: true,
+    finds: [
+      ["parasol", 0.55],
+      ["sandcastle", 0.45],
+      ["shells", 1.6],
+    ],
   },
   autumn: {
     ...plains,
@@ -131,6 +149,11 @@ export const THEMES = {
     grove: ["maple", "round", "birch", "larch", "tall", "maple", "stump"],
     trees: 4,
     mushrooms: true,
+    finds: [
+      ["pumpkins", 0.9],
+      ["leafpile", 0.7],
+      ["mushrooms", 1.2],
+    ],
     falls: "leaf",
     flowers: [
       ["#fff1d6", "#ffe5bd"],
@@ -152,5 +175,10 @@ export const THEMES = {
     grove: ["cherry", "plum", "bamboo", "cherry", "bamboo"],
     trees: 4,
     falls: "petal",
+    finds: [
+      ["koi", 0.4],
+      ["lantern", 0.7],
+      ["picnic", 0.3],
+    ],
   },
 };

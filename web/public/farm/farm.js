@@ -197,7 +197,7 @@ const SNOW = TH.falls == "snow" && { uH: { value: null }, uHm: { value: new T.Ma
       "varying vec3 vSp,vSn;\n" +
       s.vertexShader.replace(
         "#include <project_vertex>",
-        "#include <project_vertex>\n{vec4 q=vec4(transformed,1.);vec3 n=objectNormal;\n#ifdef USE_INSTANCING\nq=instanceMatrix*q;n=mat3(instanceMatrix)*n;\n#endif\nvSp=(modelMatrix*q).xyz;vSn=mat3(modelMatrix)*n;}",
+        "#include <project_vertex>\n{vec4 q=vec4(position,1.);vec3 n=objectNormal;\n#ifdef USE_INSTANCING\nq=instanceMatrix*q;n=mat3(instanceMatrix)*n;\n#endif\nvSp=(modelMatrix*q).xyz;vSn=mat3(modelMatrix)*n;}",
       );
     s.fragmentShader =
       "uniform sampler2D uH;uniform mat4 uHm;varying vec3 vSp,vSn;\nfloat open(vec3 c,vec2 d){return step(c.z,texture2D(uH,c.xy+d*.0009).r+.0022);}\n" +
@@ -243,12 +243,37 @@ const unroot = (s) => {
     "#include <color_vertex>\nvColor.rgb*=vColor.rgb;",
   );
 };
+/* Trees that give way to the wind. sway: how far this point leans, how far it bobs (both in halves), and
+   when its tree has its turn. Shapes without it read zero and stand still, so they share the shader. */
+const swayOn = (s) => {
+  s.uniforms.uT = uT;
+  s.vertexShader =
+    "attribute vec4 sway;uniform float uT;\n" +
+    s.vertexShader.replace(
+      "#include <begin_vertex>",
+      "#include <begin_vertex>\n{float p=sway.z*6.283,q=uT*1.7+p+position.x*1.3+position.z*1.6;vec3 d=vec3(sin(uT*.95+p)*.7+sin(uT*2.1+p*3.)*.3,0.,cos(uT*.75+p)*.6)*sway.x;d.y=(sin(q)*.65+sin(q*1.8+1.)*.35)*sway.y;transformed+=d*mat3(modelMatrix)*.5/length(modelMatrix[0].xyz);}",
+    );
+};
+const swaying = new WeakSet(),
+  swayed = (m) => {
+    if (m == TOON || m == WHITE || HULL.includes(m) || swaying.has(m)) return m;
+    const base = m.onBeforeCompile,
+      key = m.customProgramCacheKey();
+    m.onBeforeCompile = (s) => {
+      base(s);
+      swayOn(s);
+    };
+    m.customProgramCacheKey = () => key + "sway";
+    swaying.add(m);
+    return m;
+  };
 const [TOON, WHITE] = [true, false].map((bare) => {
   const m = toon({ gradientMap: gm, vertexColors: true }, bare),
     toon0 = m.onBeforeCompile;
   m.onBeforeCompile = (s) => {
     toon0(s);
     unroot(s);
+    swayOn(s);
   };
   m.customProgramCacheKey = () => "toons" + (SNOW && !bare);
   return m;
@@ -261,6 +286,7 @@ const HULL = [false, true].map((bright) => {
       "#include <begin_vertex>",
       "#include <begin_vertex>\ntransformed+=normalize(normal)*color.a*.255;",
     );
+    swayOn(s);
     nightLine(s, bright ? ANIMALS.cow.c : "");
     behind(s);
   };
@@ -448,17 +474,48 @@ const lean = new WeakMap(),
 function letGo() {
   this.array = null;
 }
+/* a flag on its pole */
+const waving = (p, x, y, z, far) => {
+  const g = G(p, x, y, z);
+  g.userData.sway = [0, (((x * 0.7 + z * 0.3 + y) % 1) + 1) % 1];
+  g.userData.flap = far;
+  return g;
+};
+/* what the wind does to each point of o: a tree leans more toward its top, a tuft bobs more toward its edge */
+function bends(o, p, tree, tuft, inv) {
+  const B = new Uint8Array(p.count * 4),
+    [lean, turn] = tree.userData.sway,
+    up = new T.Matrix4().copy(tree.matrixWorld).invert().multiply(o.matrixWorld),
+    out = tuft && new T.Matrix4().copy(tuft.matrixWorld).invert().multiply(o.matrixWorld),
+    size = new T.Matrix4().multiplyMatrices(inv, tree.matrixWorld).getMaxScaleOnAxis() * 510,
+    v = V(0, 0, 0);
+  for (let i = 0; i < p.count; i++) {
+    const h = Math.max(0, v.fromBufferAttribute(p, i).applyMatrix4(up).y);
+    B[i * 4] = Math.min(255, h * h * lean * size);
+    if (out) {
+      v.fromBufferAttribute(p, i).applyMatrix4(out);
+      B[i * 4 + 1] = Math.min(255, Math.hypot(v.x, v.z) ** 1.5 * tuft.userData.flap * size);
+    }
+    B[i * 4 + 2] = turn * 255;
+  }
+  return B;
+}
 /* join everything under root that never moves on its own */
 function bake(root, skip) {
   root.updateMatrixWorld(true);
   const inv = root.matrixWorld.clone().invert(),
     by = new Map(),
     dead = [];
-  (function walk(o) {
+  (function walk(o, tree, tuft) {
     if (skip.has(o) || o.isInstancedMesh) return;
+    if (o.userData.sway) tree = o;
+    if (o.userData.flap) tuft = o;
     if (o.isMesh && o.visible) {
-      const mt = o.material.userData.to?.() || o.material,
-        k = mt.uuid + o.castShadow + o.receiveShadow + o.renderOrder;
+      const mt0 = o.material.userData.to?.() || o.material,
+        /* joined before, with its wind already worked out */
+        had = o.geometry.attributes.sway,
+        mt = tree || had ? swayed(mt0) : mt0,
+        k = mt.uuid + o.castShadow + o.receiveShadow + o.renderOrder + !!(tree || had);
       if (!by.has(k)) by.set(k, { o, mt, L: [], np: 0, ni: 0 });
       const e = by.get(k),
         g = slim(o.geometry);
@@ -466,12 +523,13 @@ function bake(root, skip) {
         g,
         new T.Matrix4().multiplyMatrices(inv, o.matrixWorld),
         o.material.userData.ink || [255, 255, 255, 255],
+        had ? had.array : tree && bends(o, g.p, tree, tuft, inv),
       ]);
       e.np += g.p.count;
       e.ni += g.ix.length;
       dead.push(o);
     }
-    [...o.children].forEach(walk);
+    for (const c of o.children) walk(c, tree, tuft);
   })(root);
   const nm = new T.Matrix3();
   by.forEach(({ o, mt, L, np, ni }) => {
@@ -480,10 +538,12 @@ function bake(root, skip) {
       C = mt.vertexColors ? new Uint8Array(np * 4) : null,
       /* four bytes are one colour, written in one go */
       C4 = C && new Uint32Array(C.buffer),
+      B = L[0][3] && new Uint8Array(np * 4),
       X = np > 65535 ? new Uint32Array(ni) : new Uint16Array(ni);
     let v0 = 0,
       i0 = 0;
-    for (const [g, m, c] of L) {
+    for (const [g, m, c, b] of L) {
+      if (B) B.set(b, v0 * 4);
       const { p, n } = g;
       moveIn(
         P,
@@ -508,6 +568,7 @@ function bake(root, skip) {
     g.setAttribute("position", new T.BufferAttribute(P, 3));
     g.setAttribute("normal", new T.BufferAttribute(N, 4, true));
     if (C) g.setAttribute("color", new T.BufferAttribute(C, 4, true));
+    if (B) g.setAttribute("sway", new T.BufferAttribute(B, 4, true));
     g.setIndex(new T.BufferAttribute(X, 1));
     g.computeBoundingSphere();
     g.userData.inked = !!C;
@@ -1564,7 +1625,7 @@ const flag = (p, x, y, z, h, c, o, mark, ry = 0) => {
     c,
     o,
     0.05,
-    g,
+    waving(g, 0, 0, 0, 0.055),
     0.06,
     h - 1.35,
     -0.04,
@@ -1582,6 +1643,8 @@ const flag = (p, x, y, z, h, c, o, mark, ry = 0) => {
         f,
       );
 };
+/* thin things lying or standing about: sticks under the nest, the foot of its ladder */
+const THIN = [];
 /* cat tower: rope posts, plush levels and a turret on top */
 if (I.cat) {
   const b = G(I.cat.g, -11.8, 0.15, -11.8, PI / 4),
@@ -2230,7 +2293,13 @@ if (I.bird) {
   lamp(2.4, 7.6, -4);
   lamp(-4.6, 6.6, -3.2);
   const lx = Math.sin(0.25) * 4.4,
-    lz = Math.cos(0.25) * 4.4;
+    lz = Math.cos(0.25) * 4.4,
+    thin = (x, z) => {
+      const v = b.localToWorld(V(x, 0, z));
+      THIN.push([v.x, v.z]);
+    };
+  b.updateWorldMatrix(true, false);
+  for (const q of [-0.55, 0, 0.55]) thin(lx + q, lz + 0.5);
   for (const q of [-0.55, 0.55])
     M(
       tube(
@@ -2263,6 +2332,7 @@ if (I.bird) {
     );
   for (let i = 0; i < 7; i++) {
     const a = 0.1 + i * 0.4;
+    thin(Math.cos(a) * (4.3 + (i % 3) * 0.35), Math.sin(a) * (4.3 + (i % 3) * 0.35));
     M(
       cap(0.07, 0.8),
       STR[i % 4],
@@ -2350,9 +2420,25 @@ const SOFT = [],
 const DEC = [];
 let tn = 0;
 const NAT = nature(
-  kit({ T, M, G, sc, box, ell, cyl, cone, cap, tube, taper, memo, toon, gm, leafy, PI, TH }),
+  kit({ T, M, G, sc, box, ell, cyl, cone, cap, tube, taper, memo, toon, gm, glow, leafy, PI, TH }),
 );
-const TREES = [];
+const TREES = [],
+  found = [],
+  WIDE = {
+    parasol: 1.3,
+    fort: 1.1,
+    picnic: 1,
+    log: 1,
+    sandcastle: 1,
+    heap: 0.9,
+    leafpile: 0.9,
+    koi: 0.9,
+    pumpkins: 0.8,
+    sled: 0.8,
+    snowman: 0.7,
+    shells: 0.4,
+    mushrooms: 0.4,
+  };
 const tr = (k, x, z, s, kind) => {
   /* not on a path, not into the building, not into another tree */
   const X = () => I[k].x + x,
@@ -2424,6 +2510,25 @@ for (const k of PJ) {
   for (let a = track.from; a <= track.to; a += 0.05) PTH.push([...at(a, track.r), 0.95, k, y]);
   DIG.push({ q, track, at, marks });
 }
+/* where the homes and the campfire island have things of their own: x, z, how wide */
+const YARD = [
+  ["cow", -16.1, 9, 1.6],
+  ["cow", -10.2, 10.2, 1.6],
+  ["cow", -9.5, 7.1, 1.5],
+  ["cow", -9.5, 1.9, 1.5],
+  /* what stands in the yards of the newer homes */
+  ["dog", 2.7, -1.75, 1],
+  ["dog", -3.4, 2.9, 0.7],
+  ["dog", 1, 3.1, 0.5],
+  ["bunny", 3.2, -2.5, 1.4],
+  ["penguin", 3, -2.1, 0.8],
+  ["penguin", -2.3, 3.2, 1.2],
+  ["hub", 15, 5.2, 3.9],
+  ["hub", 18.6, 4.4, 1.5],
+  ["hub", 8.5, 8.5, 3.7],
+]
+  .filter(([k]) => I[k])
+  .map(([k, x, z, q]) => [...W2L(k, x, z), q]);
 /* small scenes round the buildings, wherever the paths leave room */
 const PROP = I.cow ? [W2L("cow", -9.4, 9.8), W2L("cow", -11.6, 10.6)] : [];
 {
@@ -2525,9 +2630,9 @@ const PROP = I.cow ? [W2L("cow", -9.4, 9.8), W2L("cow", -11.6, 10.6)] : [];
     }
   }
   L.forEach((a) => tr(...a));
-  /* snowmen, mushrooms or shells, where there is still room */
+  /* what else this look has standing around, where there is still room */
   for (const k in I)
-    for (const [name, many] of NAT.finds) {
+    for (const [name, many] of TH.finds) {
       const q = I[k];
       let left = Math.floor(many + hash(q.s, name.length));
       for (let i = 0; i < 70 && left; i++) {
@@ -2537,13 +2642,26 @@ const PROP = I.cow ? [W2L("cow", -9.4, 9.8), W2L("cow", -11.6, 10.6)] : [];
           z = Math.sin(a) * d,
           X = q.x + x,
           Z = q.z + z,
-          w = name == "parasol" ? 1.3 : name == "snowman" ? 0.7 : 0.4;
+          w = WIDE[name] ?? 0.5;
         if (
           Math.hypot(X - q.core[0], Z - q.core[1]) < q.core[2] + 0.7 + w ||
           PTH.some((p) => Math.hypot(X - p[0], Z - p[1]) < p[2] + 0.35 + w) ||
-          PROP.some((p) => Math.hypot(X - p[0], Z - p[1]) < 1 + w) ||
-          L.some((t) => t[0] == k && Math.hypot(t[1] - x, t[2] - z) < 1 + w) ||
+          PROP.some((p) => Math.hypot(X - p[0], Z - p[1]) < Math.max(1, p[2] ?? 0) + w) ||
+          TREES.some((t) => Math.hypot(X - t[0], Z - t[1]) < t[2] + w) ||
+          (q.grow &&
+            STAR.some(
+              (e) =>
+                Math.hypot(
+                  x - Math.cos(e) * (rad(q, e) - 0.9),
+                  z - Math.sin(e) * (rad(q, e) - 0.9),
+                ) <
+                0.55 + w,
+            )) ||
           (k == "hub" && Math.hypot(x - 3.6, z + 2.1) < 4 + w) ||
+          YARD.some((p) => Math.hypot(X - p[0], Z - p[1]) < p[2] - 0.3 + w) ||
+          THIN.some((p) => Math.hypot(X - p[0], Z - p[1]) < 0.5 + w) ||
+          /* the fence behind the barn */
+          (k == "cow" && a > 0.7 && a < 2.7 && d > rad(q, a) - 0.75 - w) ||
           (q.grow &&
             [TYPES[q.type].stack, TYPES[q.type].pile].some(
               (p) => Math.hypot(x + q.ox - p[0], z + q.oz - p[1]) < 1.4 + w,
@@ -2551,8 +2669,9 @@ const PROP = I.cow ? [W2L("cow", -9.4, 9.8), W2L("cow", -11.6, 10.6)] : [];
         )
           continue;
         const g = G(q.g, q.ox + x, 0.15, q.oz + z, PI / 4 + (hash(i, 9) - 0.5));
-        NAT.make[name](g);
-        PROP.push([X, Z]);
+        NAT.find[name](g, found.length);
+        PROP.push([X, Z, w + 0.25]);
+        found.push([name, X, q.y, Z]);
         if (q.grow) DEC.push({ g, s: 1, q, need: (d + 0.6) / rad(q, a) });
         left--;
       }
@@ -2604,8 +2723,15 @@ const PX = 15,
       0,
     );
   }
-  const pad = (x, z, q, a, fl) => {
+  /* rocks a little on the water */
+  const afloat = (x, z, a, far) => {
     const g = G(gr, PX + x, 0.2, PZ + z, a);
+    g.userData.sway = [0, (((x + z * 1.7) % 1) + 1) % 1];
+    g.userData.flap = far;
+    return g;
+  };
+  const pad = (x, z, q, a, fl) => {
+    const g = afloat(x, z, a, 0.11);
     M(
       memo(
         "pad" + q,
@@ -2641,7 +2767,38 @@ const PX = 15,
     pad(-0.4, 1.15, 0.3, 2, 0);
     pad(1.35, -0.35, 0.38, 4, 0);
     pad(0.95, 0.75, 0.26, 1, 1);
-  }
+  } else
+    /* the pond is nearly frozen over: sheets of ice along the sides, open water in the middle */
+    for (const [x, z, q, n] of [
+      [-2.15, 0.1, 0.72, 7],
+      [-1.45, 1.35, 0.62, 6],
+      [-0.05, 1.8, 0.56, 7],
+      [-1.35, -1.35, 0.66, 6],
+      [0.2, -1.85, 0.5, 5],
+      [1.45, 1.35, 0.44, 5],
+      [1.5, -1.3, 0.36, 6],
+    ]) {
+      const s = new T.Shape();
+      for (let i = 0; i < n; i++) {
+        const a = (i / n) * PI * 2 + x,
+          k = q * (0.86 + ((i * 0.618 + n * 0.3) % 1) * 0.3);
+        s[i ? "lineTo" : "moveTo"](Math.cos(a) * k, Math.sin(a) * k * 0.86);
+      }
+      M(
+        new T.ExtrudeGeometry(s, {
+          depth: 0.05,
+          bevelSize: 0.03,
+          bevelThickness: 0.02,
+          bevelSegments: 1,
+        }).rotateX(-PI / 2),
+        "#dff1fb",
+        "#86b6d6",
+        0.028,
+        afloat(x, z, 0, 0.05),
+      );
+    }
+  /* reeds: dry in winter */
+  const REED = SNOW ? ["#c2a15f", "#d9bd80", "#8a6b38"] : ["#7dab4c", "#9ccc62", GD];
   for (const [x, z, h] of [
     [-2.6, -1.4, 1.5],
     [-2.3, -1.75, 1.9],
@@ -2649,29 +2806,10 @@ const PX = 15,
     [2.75, -1.1, 1.5],
     [2.5, -1.5, 1.8],
   ]) {
-    M(
-      cyl(0.035, 0.05, h, 6),
-      "#7dab4c",
-      GD,
-      0.02,
-      gr,
-      PX + x,
-      0.15 + h / 2,
-      PZ + z,
-      0,
-      0,
-      x * 0.03,
-    );
-    M(
-      cap(0.09, 0.3),
-      "#8a5a34",
-      "#5a3719",
-      0.025,
-      gr,
-      PX + x - (x * 0.03 * h) / 2,
-      0.15 + h,
-      PZ + z,
-    );
+    const g = G(gr, PX + x, 0.15, PZ + z);
+    g.userData.sway = [0.04, (((x * 2.7) % 1) + 1) % 1];
+    M(cyl(0.035, 0.05, h, 6), REED[0], REED[2], 0.02, g, 0, h / 2, 0, 0, 0, x * 0.03);
+    M(cap(0.09, 0.3), "#8a5a34", "#5a3719", 0.025, g, -(x * 0.03 * h) / 2, h, 0);
     for (const q of [-1, 1])
       M(
         taper(
@@ -2685,13 +2823,10 @@ const PX = 15,
           1,
           8,
         ),
-        "#9ccc62",
-        GD,
+        REED[1],
+        REED[2],
         0.018,
-        gr,
-        PX + x,
-        0.15,
-        PZ + z,
+        g,
       );
   }
 }
@@ -2760,28 +2895,17 @@ if (I.cow) {
 }
 /* meadow: soft patches, grass tufts, flowers in little groups, pebbles along the paths */
 const KEEP = [
-  ...PROP.map((p) => [...p, 0.95]),
+  ...THIN.map((p) => [...p, 0.4]),
+  /* the stones where the pond runs over */
+  ...[-0.4, -0.16].map((a) => {
+    const k = rad(I.hub, a) * 0.95;
+    return [I.hub.x + Math.cos(a) * k, I.hub.z + Math.sin(a) * k, 1.5];
+  }),
+  ...PROP.map(([x, z, r]) => [x, z, Math.max(0.95, r ?? 0)]),
   ...TREES.map(([x, z, s]) => [x, z, s * 0.62]),
   ...Object.values(I).map((q) => [q.core[0], q.core[1], q.core[2] + 0.4]),
   ...PJ.map((k) => [...W2L(k, ...TYPES[I[k].type].stack), 1.3]),
-  ...[
-    ["cow", -16.1, 9, 1.6],
-    ["cow", -10.2, 10.2, 1.6],
-    ["cow", -9.5, 7.1, 1.5],
-    ["cow", -9.5, 1.9, 1.5],
-    /* what stands in the yards of the newer homes */
-    ["dog", 2.7, -1.75, 1],
-    ["dog", -3.4, 2.9, 0.7],
-    ["dog", 1, 3.1, 0.5],
-    ["bunny", 3.2, -2.5, 1.4],
-    ["penguin", 3, -2.1, 0.8],
-    ["penguin", -2.3, 3.2, 1.2],
-    ["hub", 15, 5.2, 3.9],
-    ["hub", 18.6, 4.4, 1.5],
-    ["hub", 8.5, 8.5, 3.7],
-  ]
-    .filter(([k]) => I[k])
-    .map(([k, x, z, q]) => [...W2L(k, x, z), q]),
+  ...YARD,
 ];
 const free = (q, x, z, p = 0, m = 0.55) =>
     Math.hypot(x - q.x, z - q.z) < rad(q, Math.atan2(z - q.z, x - q.x)) - m - p &&
@@ -3563,16 +3687,37 @@ for (let f = 0; f < 3; f++) {
   );
 }
 const RY = 6.72;
-for (let k = 0; k < 5; k++) {
-  const w = 3.9 - k * 0.72;
+[
+  [4.15, 3.2, 0.42],
+  [3.3, 2.42, 0.43],
+  [2.52, 1.7, 0.44],
+  [1.8, 1.05, 0.45],
+].reduce((y, [a, b, h], i) => {
   EL.push([
     {
-      g: box(w, 0.36, w, 0.1),
-      c: k % 2 ? "#3d86b4" : "#2f719c",
-      p: [0, RY + 0.12 + k * 0.33, 0],
+      obj: (g) => {
+        if (!i) M(box(3.85, 0.16, 3.85, 0.05), "#ffc93f", OD, 0.04, g, 0, y - 0.02, 0);
+        M(
+          memo("elr" + i, () =>
+            new T.CylinderGeometry(b * Math.SQRT1_2, a * Math.SQRT1_2, h, 4)
+              .rotateY(PI / 4)
+              .toNonIndexed(),
+          ),
+          "#2f719c",
+          BD,
+          0.05,
+          g,
+          0,
+          y + h / 2,
+          0,
+        );
+        tiled(g, y, ["#4d9fd0", "#3d8cbd"], "#1f5f8c", "el" + i, a / 2, b / 2, h, 2, 0.44, false);
+      },
     },
   ]);
-}
+  return y + h - 0.02;
+}, RY);
+EL.push([{ g: box(1.2, 0.24, 1.2, 0.07), c: "#ffc93f", p: [0, RY + 1.74, 0] }]);
 EL.push([
   {
     obj: (g) => {
@@ -3854,10 +3999,10 @@ for (let k = 0; k < 16; k++) {
               [BL, PK, OR, "#8fbf5f"][(a > 0) * 1 + (b > 0) * 2],
               "#46362b",
               0.03,
-              g,
-              a + 0.3,
-              y + 2.15,
-              b,
+              waving(g, a, y + 2.15, b, 0.16),
+              0.3,
+              0,
+              0,
               0,
               0,
               -PI / 2,
@@ -8302,6 +8447,9 @@ if (farm.demo)
   window.farmDemo = {
     TYPES,
     plant: NAT.tree,
+    found,
+    THIN,
+    make: NAT.find,
     ren,
     cam,
     ED,

@@ -613,6 +613,8 @@ export function homes(K) {
     /* a flag with a fish */
     const fl = G(lid, 0, 3.75, 0, F);
     M(cyl(0.05, 0.05, 1.7, 8), WOOD, WDK, 0.028, fl, 0, 0.7, 0);
+    fl.userData.sway = [0, 0.4];
+    fl.userData.flap = 0.09;
     M(
       flat(
         "pgfl",

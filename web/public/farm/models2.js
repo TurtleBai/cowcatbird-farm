@@ -1571,6 +1571,14 @@ export function models2(K) {
       wh = [];
     L.push(
       piece((g) => {
+        /* a bed of gravel, or the track would hover over the grass */
+        M(box(7.75, 0.18, 2.95, 0.08), "#cfc3ae", "#7d7060", 0.035, g, 0, 0, 0);
+        for (let i = 0; i < 34; i++) {
+          const x = -3.75 + ((i * 0.618) % 1) * 7.5,
+            z = [-1.38, 1.38, -0.35, 0.35][i % 4] + ((i * 0.37) % 1) * 0.14 - 0.07,
+            r = 0.09 + (i % 3) * 0.025;
+          M(ell(r, r * 0.7, r), ["#bdb09a", "#e2d8c5", "#a99d8a"][i % 3], null, 0, g, x, 0.09, z);
+        }
         for (let i = 0; i < 9; i++)
           M(
             box(0.36, 0.16, 2.5, 0.04),

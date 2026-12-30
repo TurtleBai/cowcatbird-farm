@@ -432,6 +432,7 @@ export function trees(K) {
       0.014,
     );
     roots(g, 5, i, 0.65, 0.14);
+    collar(g, i, 0.85, 0.24);
     for (let k = 0; k < 8; k++) {
       const [s, c] = turn(k * 0.382, 1, i),
         y = 0.95 + k * 0.2,
@@ -487,8 +488,8 @@ export function trees(K) {
   }
 
   /* needles: skirts of branches, each with a wavy hem */
-  const skirt = (r, h, n, key, low = 0) =>
-    memo("pine" + [r, h, n, key], () => {
+  const skirt = (r, h, n) =>
+    memo("pine" + [r, h, n], () => {
       const P = [],
         X = [],
         N = n * 6,
@@ -499,11 +500,7 @@ export function trees(K) {
             v = j / rows,
             w = Math.abs(Math.sin((a * n) / 2)),
             q = r * (1 - v) ** 0.82 * (1 + (1 - v) * (0.13 * w - 0.06)) + 0.02;
-          P.push(
-            Math.sin(a) * q,
-            h * v - (1 - v) ** 3 * (0.16 + 0.12 * w) * (low || 1),
-            Math.cos(a) * q,
-          );
+          P.push(Math.sin(a) * q, h * v - (1 - v) ** 3 * (0.16 + 0.12 * w), Math.cos(a) * q);
           if (i < N && j < rows) {
             const k = j * (N + 1) + i;
             X.push(k, k + 1, k + N + 1, k + 1, k + N + 2, k + N + 1);
@@ -512,6 +509,35 @@ export function trees(K) {
       const o = P.length / 3;
       P.push(0, 0.05, 0);
       for (let i = 0; i < N; i++) X.push(o, i + 1, i);
+      const g = new T.BufferGeometry();
+      g.setAttribute("position", new T.Float32BufferAttribute(P, 3));
+      g.setIndex(X);
+      g.computeVertexNormals();
+      return g;
+    });
+  /* snow on a skirt: hugs its upper part, and hangs lowest where the branches stick out */
+  const cover = (r, h, n) =>
+    memo("snow" + [r, h, n], () => {
+      const P = [],
+        X = [],
+        N = n * 6,
+        rows = 3;
+      for (let j = 0; j <= rows; j++)
+        for (let i = 0; i <= N; i++) {
+          const a = (i / N) * PI * 2,
+            w = Math.abs(Math.sin((a * n) / 2)),
+            k = Math.floor((i % N) / 6),
+            from = 0.42 - 0.3 * w ** 0.8 * (0.6 + ((k * 0.618) % 1) * 0.4),
+            v = from + (1 - from) * (j / rows),
+            /* round at its edge, not cut off */
+            fat = j ? 0.05 : 0.005,
+            q = j < rows ? r * (1 - v) ** 0.82 * (1 + (1 - v) * (0.13 * w - 0.06)) + 0.02 + fat : 0;
+          P.push(Math.sin(a) * q, h * v - (1 - v) ** 3 * (0.16 + 0.12 * w) + fat, Math.cos(a) * q);
+          if (i < N && j < rows) {
+            const o = j * (N + 1) + i;
+            X.push(o, o + 1, o + N + 1, o + 1, o + N + 2, o + N + 1);
+          }
+        }
       const g = new T.BufferGeometry();
       g.setAttribute("position", new T.Float32BufferAttribute(P, 3));
       g.setIndex(X);
@@ -543,25 +569,53 @@ export function trees(K) {
         0.045,
       );
       roots(g, 5, i, rows[0][0] * 0.46, rows[0][0] * 0.09);
+      collar(g, i, rows[0][0] * 0.72, rows[0][2] * 0.32);
+      const f = tuft(g, 0.055);
       rows.forEach(([r, h, y, n], k) => {
         const c = mix(colors[0], colors[1], k / (rows.length - 0.6));
-        M(skirt(r, h, n, 0), c, line, 0.05, g, 0, y * s, 0, 0, i + k);
-        if (snowy)
-          M(
-            skirt(r * 0.8, h * 0.86, n, 1, 1.6),
-            "#ffffff",
-            "#b9d2e6",
-            0.022,
-            g,
-            0,
-            y * s + h * 0.17,
-            0,
-            0,
-            i + k + 0.3,
-          );
+        M(skirt(r, h, n), c, line, 0.05, f, 0, y * s, 0, 0, i + k);
+        if (snowy) M(cover(r, h, n), "#ffffff", "#a9c6de", 0.018, f, 0, y * s, 0, 0, i + k);
       });
       return top[2] * s + top[1];
     };
+  /* low and lumpy, thin at its edge */
+  const mound = (key) =>
+    memo("drift" + key, () => {
+      const P = [],
+        X = [],
+        N = 26,
+        rows = 6;
+      for (let j = 0; j <= rows; j++)
+        for (let i = 0; i <= N; i++) {
+          const a = ((i % N) / N) * PI * 2,
+            v = j / rows,
+            q = v * (1 + 0.1 * Math.sin(a * 2 + key * 2.3) + 0.06 * Math.sin(a * 5 + key)),
+            y = (1 - v * v) ** 1.3 * (1 + 0.22 * v * Math.sin(a * 3 + key * 1.7));
+          P.push(Math.sin(a) * q, y - 0.05 * v, Math.cos(a) * q);
+          if (i < N && j < rows) {
+            const k = j * (N + 1) + i;
+            X.push(k, k + N + 1, k + 1, k + 1, k + N + 1, k + N + 2);
+          }
+        }
+      const g = new T.BufferGeometry();
+      g.setAttribute("position", new T.Float32BufferAttribute(P, 3));
+      g.setIndex(X);
+      g.computeVertexNormals();
+      return g;
+    });
+  /* the same three shapes everywhere: r wide, h high */
+  const drift = (g, i, r, h, c, o, w, x = 0, y = 0, z = 0, a = 0) =>
+    M(mound(i % 3), c, o, w, g, x, y, z, 0, a).scale.set(r, h, r);
+  K.drift = drift;
+  /* snow that gathered around the foot */
+  const collar = (g, i, r, h) =>
+    snowy && drift(g, i, r, h, "#ffffff", "#a9c6de", 0.035, 0.05, -0.01, 0.03, i);
+  /* leaves and needles that bob; far: how much */
+  const tuft = (g, far, x = 0, y = 0, z = 0) => {
+    const f = G(g, x, y, z);
+    f.userData.flap = far;
+    return f;
+  };
   const PINE = [
       [1.18, 1.25, 0.7, 9],
       [0.98, 1.15, 1.42, 8],
@@ -594,6 +648,7 @@ export function trees(K) {
   /* the one by the fire in winter: lights all the way up and a star */
   function lit(g, i) {
     const top = pine(g, i),
+      f = tuft(g, 0.055),
       s = 0.92 + (i % 3) * 0.12,
       C = ["#ffd84d", "#ff6b5e", "#5cc8ff", "#ff9ccb"].map((c) =>
         memo("bulb" + c, () => new T.MeshBasicMaterial({ color: c })),
@@ -610,7 +665,7 @@ export function trees(K) {
           C[n++ % 4],
           WDK,
           0.018,
-          g,
+          f,
           a * q,
           y * s + h * v - (1 - v) ** 3 * 0.18,
           b * q,
@@ -674,6 +729,7 @@ export function trees(K) {
       s.computeVertexNormals();
       return s;
     });
+  K.blade = blade;
   const SKIN = "#c79a63",
     RING = "#a87a45";
   function palm(g, i, H = 3 + (i % 2) * 0.4, b = 0.5 + (i % 3) * 0.16) {
@@ -701,7 +757,7 @@ export function trees(K) {
         p.z,
       );
     }
-    const top = G(g, ...P[3]);
+    const top = tuft(g, 0.085, ...P[3]);
     for (let j = 0; j < 9; j++) {
       const f = G(top, 0, 0.02, 0, (j / 9) * PI * 2 + i);
       f.rotation.order = "YXZ";
@@ -789,9 +845,10 @@ export function trees(K) {
       s.computeVertexNormals();
       return s;
     });
+    const top = tuft(g, 0.07, 0, 1.12, 0);
     for (let j = 0; j < 9; j++) {
       const up = j > 5,
-        f = G(g, 0, 1.12, 0, up ? ((j - 6) / 3) * PI * 2 + i + 0.4 : (j / 6) * PI * 2 + i),
+        f = G(top, 0, 0, 0, up ? ((j - 6) / 3) * PI * 2 + i + 0.4 : (j / 6) * PI * 2 + i),
         q = up ? 0.34 : 0.92,
         y = up ? 1.05 : 0.42 + (j % 2) * 0.16;
       M(
@@ -833,8 +890,9 @@ export function trees(K) {
       0.04,
       g,
     );
+    const top = tuft(g, 0.085, 0, 2, 0);
     for (let j = 0; j < 8; j++) {
-      const f = G(g, 0, 2 + (j % 2) * 0.08, 0, (j / 8) * PI * 2 + i);
+      const f = G(top, 0, (j % 2) * 0.08, 0, (j / 8) * PI * 2 + i);
       f.rotation.order = "YXZ";
       f.rotation.x = j % 2 ? -0.55 : -0.22;
       M(
@@ -922,6 +980,7 @@ export function trees(K) {
           y = H - 0.02 - (j >> 1) * 0.36,
           b = G(f, 0, y, 0, a);
         b.rotation.order = "YXZ";
+        b.userData.flap = 0.13;
         b.rotation.x = -0.25 + (j % 3) * 0.2;
         M(
           blade("boo", 0.72, 0.1, 0.2, 0.42, 0.98),
@@ -1005,7 +1064,23 @@ export function trees(K) {
   /* each kind is made twice, the rest are copies turned another way. These two have a side that faces you */
   const made = {},
     faces = { lit, banana };
+  /* how far each leans in the wind. The ones with real leaves only rustle: see windy in farm.js */
+  const LEAN = {
+    pine: 0.009,
+    fir: 0.01,
+    young: 0.022,
+    larch: 0.009,
+    lit: 0.007,
+    bare: 0.008,
+    berry: 0.008,
+    palm: 0.017,
+    pair: 0.017,
+    fan: 0.03,
+    banana: 0.026,
+    bamboo: 0.017,
+  };
   return (g, i, kind = TH.grove[i % TH.grove.length]) => {
+    if (LEAN[kind]) g.userData.sway = [LEAN[kind], (i * 0.382) % 1];
     if (faces[kind]) return faces[kind](g, i);
     let one = made[kind + (i % 2)];
     if (!one) {
