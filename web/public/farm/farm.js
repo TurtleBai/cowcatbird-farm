@@ -534,8 +534,8 @@ const BL = "#00a2f2",
 const taper = (pts, r0, r1, pw = 1, n = r0 < 0.12 ? 14 : 22, rs = r0 < 0.12 ? 7 : 10) =>
   pipe(pts, n, (u) => r0 + (r1 - r0) * Math.pow(u, pw), rs, r1 > 0.03 ? [[pts.at(-1), r1]] : []);
 /* leafy canopies: hundreds of real leaves over a dark core, outlined only around the edge */
-const sil = (c, w, push) =>
-  (hc["s" + c + w] ??= (() => {
+const sil = (c, w, push, tag = "") =>
+  (hc["s" + c + w + tag] ??= (() => {
     const m = new T.MeshBasicMaterial({ color: c, side: T.BackSide });
     m.onBeforeCompile = (s) => {
       s.uniforms.uW = { value: w };
@@ -569,17 +569,54 @@ const leafG = (() => {
   g.computeVertexNormals();
   return g;
 })();
-const GREEN = TH.leaf,
-  GOLD = ["#c9640f", "#ee8a1b", "#ffab3d", "#ffcf73"];
-function leafy(p, blobs, pal, o, ls = 0.42) {
-  const L = [],
-    n = V(0, 0, 0),
+const GOLD = ["#c9640f", "#ee8a1b", "#ffab3d", "#ffcf73"];
+/* wind, each thing in its own time. Leaves flap, and those on hanging strings (uS = 1) also swing, more the
+   lower they are; grass bends from the ground up. One shader for all leaves: every extra one slows the start */
+const WIND = {
+    leaf: "transformed.y+=(position.z*.5+.5)*.3*(sin(uT*1.7+a.x*1.3+a.y*.9+a.z*1.6)*.6+sin(uT*3.1+a.x*3.3-a.z*2.7)*.4);vec3 o=vec3(sin(uT*.9+a.x*.8),0.,cos(uT*.75+a.z*.8))*max(0.,2.8-a.y)*.075*uS;transformed+=o*mat3(instanceMatrix)/dot(instanceMatrix[0].xyz,instanceMatrix[0].xyz);",
+    grass:
+      "transformed.xz+=position.y*position.y*vec2(sin(uT*1.4+a.x*.7+a.z*.5),cos(uT*1.1+a.x*.5-a.z*.6))*.55;",
+  },
+  windy = (m, how, swing) => {
+    const base = m.onBeforeCompile,
+      key = m.customProgramCacheKey();
+    m.onBeforeCompile = (s) => {
+      base(s);
+      s.uniforms.uT = uT;
+      s.uniforms.uS = { value: swing ? 1 : 0 };
+      s.vertexShader =
+        "uniform float uT,uS;\n" +
+        s.vertexShader.replace(
+          "#include <begin_vertex>",
+          `#include <begin_vertex>\n{vec3 a=instanceMatrix[3].xyz;${WIND[how]}}`,
+        );
+    };
+    m.customProgramCacheKey = () => key + how;
+    return m;
+  };
+const leafLine = (o, w, swing) =>
+  (hc["leaf" + o + w + !!swing] ??= windy(sil(o, w, 0.02, "leaf" + !!swing), "leaf", swing));
+function leafy(p, blobs, pal, o, ls = 0.42, more = []) {
+  let L = [];
+  const n = V(0, 0, 0),
     ux = V(0, 0, 0),
     uz = V(0, 0, 0),
     m4 = new T.Matrix4(),
     c = new T.Color(),
     c2 = new T.Color(),
-    sunD = V(0.35, 0.85, 0.4).normalize();
+    sunD = V(0.35, 0.85, 0.4).normalize(),
+    /* a leaf where m4 stands, lighter where the sun comes from */
+    put = (sun) => {
+      const lit = Math.max(0, Math.min(2.99, sun + (R() - 0.5) * 0.8)),
+        f = Math.floor(lit);
+      L.push([
+        m4.clone(),
+        c
+          .set(pal[f])
+          .lerp(c2.set(pal[Math.min(3, f + 1)]), lit - f)
+          .clone(),
+      ]);
+    };
   blobs.forEach(([x, y, z, q], bi) => {
     M(ell(q * 0.84, q * 0.74, q * 0.84), pal[0], null, 0, p, x, y, z);
     const N = Math.round((9.5 * q * q) / (ls * ls));
@@ -605,29 +642,34 @@ function leafy(p, blobs, pal, o, ls = 0.42) {
       m4.makeBasis(ux, N2, uz);
       const k = ls * (0.85 + R() * 0.4);
       m4.scale(V(k, k, k)).setPosition(P);
-      const lit = Math.max(
-          0,
-          Math.min(2.99, (n.dot(sunD) * 0.5 + 0.5) * 2.7 + (R() - 0.5) * 0.8 + 0.25),
-        ),
-        f = Math.floor(lit);
-      L.push([
-        m4.clone(),
-        c
-          .set(pal[f])
-          .lerp(c2.set(pal[Math.min(3, f + 1)]), lit - f)
-          .clone(),
-      ]);
+      put((n.dot(sunD) * 0.5 + 0.5) * 2.7 + 0.25);
     }
   });
-  const A = new T.InstancedMesh(leafG, toon({ gradientMap: gm }), L.length),
-    B = new T.InstancedMesh(leafG, sil(o, 0.05 / ls, 0.02), L.length);
-  L.forEach(([m, k], i) => {
-    A.setMatrixAt(i, m);
-    A.setColorAt(i, k);
-    B.setMatrixAt(i, m);
-  });
-  A.receiveShadow = true;
-  p.add(A, B);
+  const show = (swing) => {
+    const A = new T.InstancedMesh(leafG, windy(toon({ gradientMap: gm }), "leaf", swing), L.length),
+      B = new T.InstancedMesh(leafG, leafLine(o, 0.05 / ls, swing), L.length);
+    L.forEach(([m, k], i) => {
+      A.setMatrixAt(i, m);
+      A.setColorAt(i, k);
+      B.setMatrixAt(i, m);
+    });
+    A.receiveShadow = true;
+    p.add(A, B);
+    L = [];
+  };
+  show();
+  /* leaves that hang loose from the rest */
+  for (const e of more) {
+    uz.set(...e.tip).normalize();
+    n.set(...e.out);
+    n.addScaledVector(uz, -uz.dot(n)).normalize();
+    ux.crossVectors(n, uz);
+    m4.makeBasis(ux, n, uz)
+      .scale(V(e.size, e.size, e.size))
+      .setPosition(...e.at);
+    put(e.lit);
+  }
+  if (more.length) show(true);
 }
 /* island */
 
@@ -2308,17 +2350,18 @@ const SOFT = [],
 const DEC = [];
 let tn = 0;
 const NAT = nature(
-  kit({ T, M, G, sc, box, ell, cyl, cone, cap, tube, taper, memo, toon, gm, PI, TH }),
+  kit({ T, M, G, sc, box, ell, cyl, cone, cap, tube, taper, memo, toon, gm, leafy, PI, TH }),
 );
 const TREES = [];
-const tr = (k, x, z, s) => {
+const tr = (k, x, z, s, kind) => {
   /* not on a path, not into the building, not into another tree */
   const X = () => I[k].x + x,
     Z = () => I[k].z + z,
     taken = () =>
       PTH.some((p) => Math.hypot(X() - p[0], Z() - p[1]) < p[2] + 1.15) ||
-      Math.hypot(X() - I[k].core[0], Z() - I[k].core[1]) < I[k].core[2] + s * 0.95 ||
-      TREES.some((t) => Math.hypot(X() - t[0], Z() - t[1]) < (s + t[2]) * 0.8);
+      Math.hypot(X() - I[k].core[0], Z() - I[k].core[1]) <
+        I[k].core[2] + s * 0.95 + (k == "hub" ? 2 : 0) ||
+      TREES.some((t) => Math.hypot(X() - t[0], Z() - t[1]) < (s + t[2]) * 1.02);
   let i = 0;
   for (; i < 44 && taken(); i++) {
     const a = (i % 2 ? -1 : 1) * 0.13 * (i + 1);
@@ -2328,92 +2371,9 @@ const tr = (k, x, z, s) => {
   TREES.push([X(), Z(), s]);
   const g = G(I[k].g, I[k].ox + x, 0.15, I[k].oz + z, tn++ * 1.3);
   g.scale.setScalar(s);
-  const grows = () => {
-    if (I[k].grow)
-      DEC.push({ g, s, q: I[k], need: (Math.hypot(x, z) + 0.75) / rad(I[k], Math.atan2(z, x)) });
-  };
-  if (NAT.tree) {
-    NAT.tree(g, tn);
-    return grows();
-  }
-  M(
-    taper(
-      [
-        [0, -0.1, 0],
-        [0.03, 0.3, 0.01],
-        [0.05, 0.7, 0.02],
-        [-0.05, 1.2, 0],
-        [0.05, 1.9, 0],
-      ],
-      0.36,
-      0.17,
-      0.5,
-    ),
-    WD,
-    WDD,
-    0.05,
-    g,
-  );
-  for (let i = 0; i < 5; i++) {
-    const a = i * 1.257 + tn * 0.7,
-      q = 0.72 + (i % 3) * 0.13,
-      c = Math.cos(a),
-      s = Math.sin(a),
-      w = i % 2 ? 0.12 : -0.12;
-    M(
-      taper(
-        [
-          [c * 0.12, 0.42, s * 0.12],
-          [c * 0.36, 0.14, s * 0.36],
-          [c * q * 0.75 - s * w, 0.05, s * q * 0.75 + c * w],
-          [c * q, -0.07, s * q],
-        ],
-        0.16,
-        0.04,
-        0.8,
-        12,
-      ),
-      WD,
-      WDD,
-      0.04,
-      g,
-    );
-  }
-  M(
-    tube(
-      [
-        [-0.02, 0.95, 0],
-        [0.35, 1.35, 0.12],
-        [0.62, 1.75, 0.2],
-      ],
-      0.11,
-    ),
-    WD,
-    WDD,
-    0.045,
-    g,
-  );
-  leafy(
-    g,
-    tn % 3 == 0
-      ? [
-          [0, 2.1, 0, 0.95],
-          [0.1, 3, 0.05, 0.8],
-          [0, 3.75, 0, 0.5],
-          [-0.65, 2, 0.25, 0.6],
-        ]
-      : [
-          [0, 2.45, 0, 1.02],
-          [0.8, 2.15, 0.25, 0.72],
-          [-0.75, 2.1, -0.1, 0.74],
-          [0.1, 2.2, 0.75, 0.66],
-          [0.15, 3.15, -0.1, 0.68],
-        ],
-    GREEN,
-    TH.leafLine,
-    0.33,
-  );
-  grows();
+  NAT.tree(g, tn, kind);
+  if (I[k].grow)
+    DEC.push({ g, s, q: I[k], need: (Math.hypot(x, z) + 0.75) / rad(I[k], Math.atan2(z, x)) });
 };
 /* The digger's own track in the garden of the big house, before anything else is planted there.
    Angles count from the front of the island, away from the stars. */
@@ -2524,8 +2484,8 @@ const PROP = I.cow ? [W2L("cow", -9.4, 9.8), W2L("cow", -11.6, 10.6)] : [];
     ["cow", -6.2, 0.9, 0.85],
     ["cat", 4.9, -2.8, 1],
     ["cat", -3.6, 4.4, 0.8],
-    ["hub", -5.6, -3.7, 1.1],
-    ["hub", 2.2, -6.6, 0.9],
+    ["hub", -5.6, -3.7, 1.1, TH.byFire],
+    ["hub", 2.2, -6.6, 1, TH.byPond],
     ["hub", -4.6, 5, 0.8],
   ].filter((q) => I[q[0]]);
   const more = Math.max(0, TH.trees - 2);
@@ -2557,7 +2517,7 @@ const PROP = I.cow ? [W2L("cow", -9.4, 9.8), W2L("cow", -11.6, 10.6)] : [];
               1.6,
           )) ||
         L.some((t) => t[0] == k && Math.hypot(t[1] - x, t[2] - z) < 2.3) ||
-        (k == "hub" && Math.hypot(x - 3.6, z + 2.1) < 5)
+        (k == "hub" && (Math.hypot(x - 3.6, z + 2.1) < 5 || Math.hypot(x + 2.9, z - 1.2) < 4.1))
       )
         continue;
       L.push([k, x, z, 0.72 + hash(i, q.s + 3) * 0.4]);
@@ -2801,6 +2761,7 @@ if (I.cow) {
 /* meadow: soft patches, grass tufts, flowers in little groups, pebbles along the paths */
 const KEEP = [
   ...PROP.map((p) => [...p, 0.95]),
+  ...TREES.map(([x, z, s]) => [x, z, s * 0.62]),
   ...Object.values(I).map((q) => [q.core[0], q.core[1], q.core[2] + 0.4]),
   ...PJ.map((k) => [...W2L(k, ...TYPES[I[k].type].stack), 1.3]),
   ...[
@@ -2849,7 +2810,8 @@ IL.forEach((q) => {
   }
 });
 const scatter = (g, cols, L, cast) => {
-    const m = new T.InstancedMesh(g, toon({ gradientMap: gm, side: T.DoubleSide }, true), L.length);
+    const look = windy(toon({ gradientMap: gm, side: T.DoubleSide }, true), "grass"),
+      m = new T.InstancedMesh(g, look, L.length);
     L.forEach(([x, y, z, ry, s, q, ed], i) => {
       if (q && q.grow) {
         const a = Math.atan2(z - q.z, x - q.x),
@@ -3115,44 +3077,27 @@ const ISLT = SLOTS.filter((c) => !Object.values(I).some((q) => q.cell == c))
   .slice(0, 6)
   .map((c, i) => {
     const { u, w, y } = cellPlace(c);
-    return [
-      u + (hash(i, 4) - 0.5) * 7,
-      w + (hash(i, 8) - 0.5) * 6,
-      y - 1,
-      0.16 + hash(i, 2) * 0.09,
-    ];
+    return [u + (hash(i, 4) - 0.5) * 7, w + (hash(i, 8) - 0.5) * 6, y - 1, 0.2 + hash(i, 2) * 0.1];
   })
   .map(([u, w, y, s], i) => {
     if (TH.sea) y = SEA + 1.35 * s;
     const g = G(sc, (w + u) * sq, y, (w - u) * sq, i);
     g.scale.setScalar(s);
     isle({ R: 7, s: i * 2.3, ox: 0, oz: 0 }, g);
-    const c = G(g, ((i % 3) - 1) * 2, 0.15, 1);
-    c.scale.setScalar(3.4);
-    if (i % 2)
-      leafy(
-        c,
-        [
-          [0, 0.75, 0, 0.55],
-          [0.35, 0.6, 0.15, 0.4],
-          [-0.35, 0.62, 0.1, 0.42],
-        ],
-        GREEN,
-        TH.leafLine,
-        0.26,
+    const c = G(g, i % 2 ? 1 : -1.5, 0.12, i % 2 ? -1.5 : 0.5);
+    c.scale.setScalar(2.3);
+    NAT.tree(c, i * 2 + 1);
+    for (let k = 0; k < 3; k++)
+      M(
+        ell(0.75 + k * 0.25, 0.7, 0.8),
+        TH.pebble[k],
+        "#6d747c",
+        0.12,
+        g,
+        (i % 2 ? -3 : 2.6) + k * 0.9,
+        0.4,
+        2.4 - (k % 2) * 1.1,
       );
-    else
-      for (let k = 0; k < 3; k++)
-        M(
-          ell(0.3 + k * 0.08, 0.24, 0.28),
-          "#d5d9dc",
-          "#6d747c",
-          0.03,
-          c,
-          k * 0.5 - 0.4,
-          0.1,
-          (k % 2) * 0.4,
-        );
     g.userData.y = y;
     return g;
   });
@@ -8356,6 +8301,7 @@ document.body.classList.remove("off");
 if (farm.demo)
   window.farmDemo = {
     TYPES,
+    plant: NAT.tree,
     ren,
     cam,
     ED,

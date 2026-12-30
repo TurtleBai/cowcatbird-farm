@@ -71,7 +71,7 @@ The farm only talks to T3 Code itself. It adds no server and no tracking of its 
 - `web/src/cowcatbird` connects it to T3 Code.
 - `t3.patch` is the handful of lines changed in T3 Code's own files.
 
-New buildings go in `models2.js` and `buildings.js`, animals in `animals.js` and `homes.js`, and themes in `themes.js`. Try them with `node demo.mjs`.
+New buildings go in `models2.js` and `buildings.js`, animals in `animals.js` and `homes.js`, trees in `trees.js`, and themes in `themes.js`. Try them with `node demo.mjs`.
 
 ## License
 

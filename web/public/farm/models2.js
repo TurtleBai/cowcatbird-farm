@@ -37,6 +37,26 @@ export function models2(K) {
       lamp,
     } = K,
     done = (s) => s.n >= s.max,
+    /* the woodwork under a round roof, seen until the roof is on */
+    rafters = (g, y, r, high, n = 5) => {
+      for (let i = 0; i < n; i++)
+        M(
+          box(r * 2, 0.1, 0.17, 0.02),
+          i % 2 ? WOOD : "#d9ae7e",
+          WDK,
+          0.025,
+          g,
+          0,
+          y + 0.05 + i * 0.004,
+          0,
+          0,
+          (i / n) * PI,
+        );
+      for (const q of [r * 0.97, r * 0.55])
+        M(tor(q, 0.07, 40), "#b98a5b", WDK, 0.022, g, 0, y + 0.1, 0, PI / 2);
+      M(cyl(0.13, 0.17, high, 12), "#d9ae7e", WDK, 0.03, g, 0, y + high / 2, 0);
+      M(cyl(0.3, 0.34, 0.2, 14), WOOD, WDK, 0.03, g, 0, y + 0.14, 0);
+    },
     /* a piece whose parts all belong to something that moves as one: a wheel, a balloon, a carousel */
     moving = (all, y, f, turn = F) => [
       {
@@ -483,6 +503,7 @@ export function models2(K) {
             "YXZ",
           ).rotation.order = "YXZ";
         }
+        rafters(w, Y + 0.25, 2.62, 2.1);
       }),
     );
     for (let k = 0; k < N; k++)
@@ -1400,6 +1421,7 @@ export function models2(K) {
     L.push(
       moving(spin, 0, (w) => {
         M(cyl(2.75, 2.75, 0.16, 44), "#fff4e0", LINE, 0.04, w, 0, Y + 0.06, 0);
+        rafters(w, Y + 0.14, 2.5, 1.4, 4);
         for (let i = 0; i < 16; i++)
           M(
             ell(0.09, 0.09, 0.09),
