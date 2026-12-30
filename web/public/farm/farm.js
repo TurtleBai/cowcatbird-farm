@@ -185,9 +185,34 @@ const BRIGHT = new Set(Object.values(ANIMALS).map((a) => a.c)),
           ",vec3(.5,.34,.26),g*.7),uN);}",
       );
   };
+/* Winter: snow lies on whatever faces up and can see the sky. uH is the farm seen from straight above
+   (see snowMap), so nothing under a roof turns white. */
+const SNOW = TH.falls == "snow" && { uH: { value: null }, uHm: { value: new T.Matrix4() } },
+  BARE = new Set(
+    [TH.grass, TH.edge, TH.dirt, TH.patch, TH.grit, TH.pebble, TH.soil, TH.water, TH.tuft].flat(),
+  ),
+  snowOn = (s) => {
+    Object.assign(s.uniforms, SNOW);
+    s.vertexShader =
+      "varying vec3 vSp,vSn;\n" +
+      s.vertexShader.replace(
+        "#include <project_vertex>",
+        "#include <project_vertex>\n{vec4 q=vec4(transformed,1.);vec3 n=objectNormal;\n#ifdef USE_INSTANCING\nq=instanceMatrix*q;n=mat3(instanceMatrix)*n;\n#endif\nvSp=(modelMatrix*q).xyz;vSn=mat3(modelMatrix)*n;}",
+      );
+    s.fragmentShader =
+      "uniform sampler2D uH;uniform mat4 uHm;varying vec3 vSp,vSn;\nfloat open(vec3 c,vec2 d){return step(c.z,texture2D(uH,c.xy+d*.0009).r+.0022);}\n" +
+      s.fragmentShader.replace(
+        "#include <color_fragment>",
+        "#include <color_fragment>\n{float w=sin(vSp.x*4.7+sin(vSp.z*3.9)*1.3)*.5+sin(vSp.z*6.1+vSp.y*3.+vSp.x*1.7)*.5,k=smoothstep(.7,.76,normalize(vSn).y+w*.13);if(k>0.){vec3 c=(uHm*vec4(vSp,1.)).xyz;k*=(open(c,vec2(1.,.4))+open(c,vec2(-.4,1.))+open(c,vec2(-1.,-.4))+open(c,vec2(.4,-1.)))*.25;diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.93,.965,1.),k*.97);}}",
+      );
+  };
+/* while an animal is being made: its parts stay free of snow */
+let furry = false,
+  snowDue = 0.5;
 /* every surface: flat toon light, plus a soft shine where it curves away from you toward the sun */
-const toon = (o) => {
-  const m = new T.MeshToonMaterial(o);
+const toon = (o, bare) => {
+  const m = new T.MeshToonMaterial(o),
+    snowy = SNOW && !bare && !furry;
   m.onBeforeCompile = (s) => {
     s.uniforms.uN = uN;
     s.fragmentShader =
@@ -196,13 +221,14 @@ const toon = (o) => {
         "#include <opaque_fragment>",
         "{float r=pow(1.-clamp(abs(normal.z),0.,1.),2.2)*smoothstep(-.1,.9,dot(normal,vec3(-.38,.85,.36)));outgoingLight+=(diffuseColor.rgb*.55+.12)*r*mix(.62,.16,uN);}\n#include <opaque_fragment>",
       );
+    if (snowy) snowOn(s);
   };
-  m.customProgramCacheKey = () => "toon";
+  m.customProgramCacheKey = () => "toon" + snowy;
   return m;
 };
 const mc = {},
   hc = {},
-  mat = (c) => (mc[c] ??= inked(toon({ color: c, gradientMap: gm }), c));
+  mat = (c) => (mc[c] ??= inked(toon({ color: c, gradientMap: gm }, BARE.has(c)), c));
 /* Joined shapes carry their colours in their points, so a whole island needs one material and one draw.
    Kept as square roots: four bytes a point is then enough for the dark tones too. */
 const ink = (m, c, w, to) => {
@@ -217,13 +243,16 @@ const unroot = (s) => {
     "#include <color_vertex>\nvColor.rgb*=vColor.rgb;",
   );
 };
-const TOON = toon({ gradientMap: gm, vertexColors: true }),
-  toon0 = TOON.onBeforeCompile;
-TOON.onBeforeCompile = (s) => {
-  toon0(s);
-  unroot(s);
-};
-TOON.customProgramCacheKey = () => "toons";
+const [TOON, WHITE] = [true, false].map((bare) => {
+  const m = toon({ gradientMap: gm, vertexColors: true }, bare),
+    toon0 = m.onBeforeCompile;
+  m.onBeforeCompile = (s) => {
+    toon0(s);
+    unroot(s);
+  };
+  m.customProgramCacheKey = () => "toons" + (SNOW && !bare);
+  return m;
+});
 const HULL = [false, true].map((bright) => {
   const m = new T.MeshBasicMaterial({ side: T.BackSide, vertexColors: true });
   m.onBeforeCompile = (s) => {
@@ -239,7 +268,7 @@ const HULL = [false, true].map((bright) => {
   return m;
 });
 function inked(m, c) {
-  return ink(m, c, 255, () => TOON);
+  return ink(m, c, 255, () => (!SNOW || furry || BARE.has(c) ? TOON : WHITE));
 }
 const hull = (c, w) =>
   (hc[c + w] ??= (() => {
@@ -284,6 +313,81 @@ function M(g, c, o, w = 0.045, p, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0) {
   p?.add(m);
   return m;
 }
+/* Roof tiles: rows of thin rounded scales, each row lying over the one below it.
+   Two shapes per roof, one for each shade. round: a cone from r0 (below) to r1; false: four flat sides; a number: two sides, that long each way. */
+const scales = (key, r0, r1, h, rows, wide, round = true) =>
+  memo("sc" + [key, r0, r1, h, rows, wide, round], () => {
+    /* one scale: a thin round plate without the side nobody sees */
+    const one = memo("scale", () => {
+        const g = new T.CylinderGeometry(0.5, 0.5, 1, 10);
+        g.setIndex(new T.BufferAttribute(g.index.array.slice(0, g.groups[2].start), 1));
+        return g;
+      }),
+      L = [[], []],
+      tilt = Math.atan2(h, r0 - r1),
+      long = Math.hypot(h, r0 - r1) / rows,
+      o = new T.Object3D();
+    o.rotation.order = "YXZ";
+    for (let k = 0; k < rows; k++) {
+      const u = (k + 0.42) / rows,
+        r = r0 + (r1 - r0) * u,
+        long2 = round > 1,
+        half = long2 ? round : r,
+        n =
+          round === true
+            ? Math.max(5, Math.round((2 * PI * r) / wide))
+            : Math.max(1, Math.round((2 * half) / wide)),
+        w = round === true ? (2 * PI * r) / n : (2 * half) / n;
+      for (let i = 0; i < n * (round === true ? 1 : long2 ? 2 : 4); i++) {
+        const a =
+            round === true
+              ? ((i + (k % 2) / 2) / n) * 2 * PI
+              : long2
+                ? i < n
+                  ? PI / 2
+                  : -PI / 2
+                : ((i / n) | 0) * (PI / 2),
+          x = round === true ? 0 : ((i % n) + (long2 ? 0.25 + (k % 2) / 2 : 0.5)) * w - half;
+        o.position.set(Math.sin(a) * r + Math.cos(a) * x, h * u, Math.cos(a) * r - Math.sin(a) * x);
+        o.rotation.set(tilt - 0.07, a, 0);
+        o.scale.set(w * 1.04, 0.06, long * 1.9);
+        o.updateMatrix();
+        L[(i * 7 + k * 5) % 3 ? 0 : 1].push(o.matrix.clone());
+      }
+    }
+    return L.map((q) => {
+      if (!q.length) return null;
+      const p = one.attributes.position,
+        n = one.attributes.normal,
+        ix = one.index.array,
+        c = p.count,
+        P = new Float32Array(c * 3 * q.length),
+        N = new Float32Array(c * 3 * q.length),
+        X = new Uint32Array(ix.length * q.length),
+        v = V(0, 0, 0),
+        nm = new T.Matrix3();
+      q.forEach((m, i) => {
+        nm.getNormalMatrix(m);
+        for (let j = 0; j < c; j++) {
+          v.fromBufferAttribute(p, j)
+            .applyMatrix4(m)
+            .toArray(P, (i * c + j) * 3);
+          v.fromBufferAttribute(n, j)
+            .applyMatrix3(nm)
+            .normalize()
+            .toArray(N, (i * c + j) * 3);
+        }
+        for (let j = 0; j < ix.length; j++) X[i * ix.length + j] = ix[j] + i * c;
+      });
+      const g = new T.BufferGeometry();
+      g.setAttribute("position", new T.BufferAttribute(P, 3));
+      g.setAttribute("normal", new T.BufferAttribute(N, 3));
+      g.setIndex(new T.BufferAttribute(X, 1));
+      return g;
+    });
+  });
+const tiled = (p, y, cs, line, ...a) =>
+  scales(...a).forEach((g, i) => g && M(g, cs[i], line, 0.018, p, 0, y, 0));
 const HOMES = {};
 const FALL = [];
 const gc = {},
@@ -1039,7 +1143,7 @@ const strip = (pts, w, c, y, wob = 0.08, reg) => {
   g.setIndex(ix);
   g.computeVertexNormals();
   for (let i = 0; i < g.attributes.normal.count; i++) g.attributes.normal.setXYZ(i, 0, 1, 0);
-  const m = new T.Mesh(g, toon({ color: c, gradientMap: gm, side: T.DoubleSide }));
+  const m = new T.Mesh(g, toon({ color: c, gradientMap: gm, side: T.DoubleSide }, true));
   m.receiveShadow = true;
   sc.add(m);
   return m;
@@ -1059,7 +1163,7 @@ for (const k in I) {
         }
         return new T.ShapeGeometry(s).rotateX(-PI / 2);
       })(),
-      toon({ color: DIRT, gradientMap: gm }),
+      toon({ color: DIRT, gradientMap: gm }, true),
     );
   m.position.set(x, q.y + 0.1652, z);
   m.receiveShadow = true;
@@ -1264,6 +1368,8 @@ if (I.cow) {
     const g = up(q * 2.92, 0, [0, -q]);
     M(box(0.22, 1.95, 6.1, 0.03), BB, BD, 0.05, g, 0, 0.95, 0);
     M(box(0.06, 1.8, 5.7, 0.02), IN2, null, 0, g, -q * 0.11, 0.95, 0);
+    for (let i = -5; i <= 5; i++)
+      M(box(0.03, 1.9, 0.035, 0.01), "#3fb1ec", null, 0, g, q * 0.112, 0.95, i * 0.53);
     for (const z of [-1.7, 0.1, 1.9]) {
       M(box(0.34, 1.1, 1.1, 0.05), "#fff", BD, 0.045, g, 0, 0.75, z);
       M(box(0.4, 0.8, 0.8, 0.05), glow, null, 0, g, 0, 0.75, z);
@@ -1275,6 +1381,14 @@ if (I.cow) {
   {
     const g = up(0, 2.92, [1, 0]);
     M(shp([...pr, [1.5, 0.85], [1.5, 2.9], [-1.5, 2.9], [-1.5, 0.85]]), BB, BD, 0.05, g);
+    for (const q of [-1, 1])
+      for (const [x, y, h] of [
+        [2.6, 0.95, 1.9],
+        [2.15, 1.05, 2.1],
+        [1.7, 1.05, 2.1],
+        [1.2, 2.75, 1],
+      ])
+        M(box(0.035, h, 0.03, 0.01), "#3fb1ec", null, 0, g, q * x, y, 0.115);
     M(box(3.3, 0.2, 0.3, 0.04), "#fff", BD, 0.04, g, 0, 2.12, 0.02);
     M(box(1.5, 1.2, 0.14, 0.06), "#fff", BD, 0.05, g, 0, 3, 0.1);
     M(box(1.1, 0.85, 0.14, 0.05), glow, null, 0, g, 0, 3, 0.16);
@@ -2179,7 +2293,7 @@ const SOFT = [],
   };
 {
   const L = homes(
-    kit({ T, M, G, box, ell, cyl, cone, cap, tube, taper, memo, glow, leafy, PI, TH }),
+    kit({ T, M, G, box, ell, cyl, cone, cap, tube, taper, memo, glow, leafy, PI, TH, tiled }),
   );
   for (const k of KS)
     soft(
@@ -2196,15 +2310,22 @@ let tn = 0;
 const NAT = nature(
   kit({ T, M, G, sc, box, ell, cyl, cone, cap, tube, taper, memo, toon, gm, PI, TH }),
 );
+const TREES = [];
 const tr = (k, x, z, s) => {
-  for (
-    let i = 0;
-    i < 30 && PTH.some((p) => Math.hypot(I[k].x + x - p[0], I[k].z + z - p[1]) < p[2] + 1.15);
-    i++
-  ) {
+  /* not on a path, not into the building, not into another tree */
+  const X = () => I[k].x + x,
+    Z = () => I[k].z + z,
+    taken = () =>
+      PTH.some((p) => Math.hypot(X() - p[0], Z() - p[1]) < p[2] + 1.15) ||
+      Math.hypot(X() - I[k].core[0], Z() - I[k].core[1]) < I[k].core[2] + s * 0.95 ||
+      TREES.some((t) => Math.hypot(X() - t[0], Z() - t[1]) < (s + t[2]) * 0.8);
+  let i = 0;
+  for (; i < 44 && taken(); i++) {
     const a = (i % 2 ? -1 : 1) * 0.13 * (i + 1);
     [x, z] = [x * Math.cos(a) - z * Math.sin(a), x * Math.sin(a) + z * Math.cos(a)];
   }
+  if (i == 44) return;
+  TREES.push([X(), Z(), s]);
   const g = G(I[k].g, I[k].ox + x, 0.15, I[k].oz + z, tn++ * 1.3);
   g.scale.setScalar(s);
   const grows = () => {
@@ -2344,7 +2465,7 @@ for (const k of PJ) {
   DIG.push({ q, track, at, marks });
 }
 /* small scenes round the buildings, wherever the paths leave room */
-const PROP = [];
+const PROP = I.cow ? [W2L("cow", -9.4, 9.8), W2L("cow", -11.6, 10.6)] : [];
 {
   const { make, of } = props(
     kit({ T, M, G, box, ell, cyl, cone, cap, tube, taper, memo, glow, PI, TH }),
@@ -2498,7 +2619,7 @@ const PX = 15,
   PZ = 5.2;
 {
   const lay = (q, c, y) => {
-    const m = new T.Mesh(blob(q, 1.18, 0.95, 1.4), toon({ color: c, gradientMap: gm }));
+    const m = new T.Mesh(blob(q, 1.18, 0.95, 1.4), toon({ color: c, gradientMap: gm }, true));
     m.position.set(PX, y, PZ);
     m.receiveShadow = true;
     gr.add(m);
@@ -2666,7 +2787,14 @@ if (I.cow) {
     const a = 0.96 + i * 0.21,
       k = rad(q, a) - 0.55,
       p = [q.ox + Math.cos(a) * k, q.oz + Math.sin(a) * k];
-    if (P) fence(...P, ...p);
+    /* and wherever another bridge comes in */
+    const shut = (d) =>
+      PTH.every((t) => {
+        const u = P[0] + (p[0] - P[0]) * d - q.ox + q.x,
+          v = P[1] + (p[1] - P[1]) * d - q.oz + q.z;
+        return Math.hypot(u - t[0], v - t[1]) > t[2] + 0.35;
+      });
+    if (P && [0, 0.5, 1].every(shut)) fence(...P, ...p);
     P = p;
   }
 }
@@ -2678,6 +2806,15 @@ const KEEP = [
   ...[
     ["cow", -16.1, 9, 1.6],
     ["cow", -10.2, 10.2, 1.6],
+    ["cow", -9.5, 7.1, 1.5],
+    ["cow", -9.5, 1.9, 1.5],
+    /* what stands in the yards of the newer homes */
+    ["dog", 2.7, -1.75, 1],
+    ["dog", -3.4, 2.9, 0.7],
+    ["dog", 1, 3.1, 0.5],
+    ["bunny", 3.2, -2.5, 1.4],
+    ["penguin", 3, -2.1, 0.8],
+    ["penguin", -2.3, 3.2, 1.2],
     ["hub", 15, 5.2, 3.9],
     ["hub", 18.6, 4.4, 1.5],
     ["hub", 8.5, 8.5, 3.7],
@@ -2702,7 +2839,7 @@ IL.forEach((q) => {
     if (Math.hypot(x - q.x, z - q.z) > q.R * (q.grow ? 0.77 : 1) - s * 1.45 - 0.3) continue;
     const m = new T.Mesh(
       blob(s, 1.3, 0.8, i, 0.14),
-      toon({ color: i % 3 ? TH.patch[1] : TH.patch[0], gradientMap: gm }),
+      toon({ color: i % 3 ? TH.patch[1] : TH.patch[0], gradientMap: gm }, true),
     );
     if (q.grow) m.position.set(x - q.x + q.ox, 0.152 + i * 0.0004, z - q.z + q.oz);
     else m.position.set(x, q.y + 0.152 + i * 0.0004, z);
@@ -2712,7 +2849,7 @@ IL.forEach((q) => {
   }
 });
 const scatter = (g, cols, L, cast) => {
-    const m = new T.InstancedMesh(g, toon({ gradientMap: gm, side: T.DoubleSide }), L.length);
+    const m = new T.InstancedMesh(g, toon({ gradientMap: gm, side: T.DoubleSide }, true), L.length);
     L.forEach(([x, y, z, ry, s, q, ed], i) => {
       if (q && q.grow) {
         const a = Math.atan2(z - q.z, x - q.x),
@@ -2800,10 +2937,43 @@ const scatter = (g, cols, L, cast) => {
       }
     }
   });
-  TH.flowers.forEach((c, i) => F[i].length && scatter(petals, c, F[i]));
   const all = F.flat();
-  scatter(ct, ["#ffb52e"], all);
-  scatter(st, ["#6fa544"], all);
+  if (SNOW) {
+    /* nothing blooms in the snow: holly with berries instead */
+    const few = all.filter((_, i) => i % 3 == 0);
+    scatter(
+      mergeGeometries(
+        [0, 1, 2, 3, 4, 5, 6].map((i) =>
+          new T.SphereGeometry(1, 6, 5)
+            .scale(0.09, 0.03, 0.2)
+            .translate(0, 0, 0.17)
+            .rotateX(i > 4 ? -1.1 : -0.35)
+            .rotateY(i * 1.26 + (i > 4 ? 1 : 0))
+            .translate(0, i > 4 ? 0.16 : 0.08, 0),
+        ),
+      ),
+      ["#2f7d5b", "#3a8f66", "#276b4e"],
+      few,
+      1,
+    );
+    scatter(
+      mergeGeometries(
+        [0, 1, 2].map((i) =>
+          new T.SphereGeometry(0.075, 8, 6).translate(
+            Math.sin(i * 2.1) * 0.085,
+            0.26 + (i % 2) * 0.04,
+            Math.cos(i * 2.1) * 0.085,
+          ),
+        ),
+      ),
+      ["#e8483f", "#d93a3a"],
+      few,
+    );
+  } else {
+    TH.flowers.forEach((c, i) => F[i].length && scatter(petals, c, F[i]));
+    scatter(ct, ["#ffb52e"], all);
+    scatter(st, ["#6fa544"], all);
+  }
   const pb = [],
     g2 = [];
   PTH.forEach(([x, z, w, k, y], i) => {
@@ -2986,11 +3156,21 @@ const ISLT = SLOTS.filter((c) => !Object.values(I).some((q) => q.cell == c))
     g.userData.y = y;
     return g;
   });
-const clouds = [],
-  CM = TH.cloud.map((c) => {
-    const m = new T.MeshBasicMaterial({ color: c });
-    m.userData.cl = c;
-    return m;
+const q3 = (c) => {
+    const q = new T.Color(c);
+    return `vec3(${[q.r, q.g, q.b].map((x) => x.toFixed(4)).join(",")})`;
+  },
+  clouds = [],
+  /* white where the light lands, cool and soft underneath */
+  CM = new T.ShaderMaterial({
+    uniforms: { uN },
+    vertexShader:
+      "varying vec3 n;varying float h;void main(){n=normalMatrix*normal;h=position.y;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}",
+    fragmentShader: `uniform float uN;varying vec3 n;varying float h;void main(){
+float l=dot(normalize(n),vec3(-.34,.9,.27)),t=smoothstep(-.45,.8,l)*.8+smoothstep(-.6,1.5,h)*.3-.05;t=clamp(mix(t,floor(t*4.+.5)*.25,.45),0.,1.);
+vec3 d=mix(${q3(TH.cloud[1])},${q3(TH.cloud[0])},t),k=mix(${q3("#2f3868")},${q3("#7381b8")},t);gl_FragColor=vec4(mix(d,k,uN*.92),1.);
+#include <colorspace_fragment>
+}`,
   });
 [
   [-30, -5, -5, 1.2],
@@ -3011,26 +3191,24 @@ const clouds = [],
     w = w0 - (y0 - y) * 1.4,
     g = G(sc, (w + u) * sq, y, (w - u) * sq);
   g.scale.setScalar(s);
+  g.rotation.y = PI / 4;
   g.userData.b = [g.position.x, y, g.position.z];
-  [
-    [0, 0.25, 0, 1.5],
-    [1.35, 0.05, 0.1, 1.05],
-    [-1.35, 0.1, 0, 1.15],
-    [2.3, -0.12, 0, 0.7],
-    [-2.35, -0.1, 0.1, 0.75],
-    [0.5, 0.1, 0.8, 0.95],
-    [-0.7, 0.05, 0.75, 0.85],
-    [0.55, 0.85, -0.2, 0.95],
-  ].forEach(([a, b, c, q]) => {
-    for (const [d, , s] of [
-      [0, "#ffffff", 1],
-      [-0.22, "#e3e9f4", 0.97],
-    ]) {
-      const m = new T.Mesh(ell(q * s, q * 0.72 * s, q * s), CM[d ? 1 : 0]);
-      m.position.set(a, b + d, c - (d ? 0.0 : 0));
+  /* a long flat-bottomed row, taller toward the middle, with small puffs along the front */
+  const n = 4 + (i % 3),
+    dice = (k) => (((Math.sin(i * 12.9 + k * 78.2) * 43758.5) % 1) + 1) % 1,
+    lump = (x, y, z, r) => {
+      const m = new T.Mesh(ell(r, r * 0.8, r), CM);
+      m.position.set(x, y, z);
       g.add(m);
-    }
-  });
+    };
+  for (let k = 0; k < n; k++) {
+    const u = (k / (n - 1)) * 2 - 1,
+      r = Math.round((1.45 - Math.abs(u + 0.15) * 0.75 + dice(k) * 0.3) * 20) / 20,
+      x = u * n * 0.55;
+    lump(x, r * 0.42, (dice(k + 9) - 0.5) * 0.5, r);
+    lump(x + 0.35, r * 0.18, 0.55 + dice(k + 20) * 0.4, Math.round(r * 13) / 20);
+    if (k % 2) lump(x - 0.3, r * 1.02, -0.15, Math.round(r * 12) / 20);
+  }
   bake(g, new Set());
   g.visible = !TH.sea;
   clouds.push(g);
@@ -3147,13 +3325,23 @@ for (const a of LOGS) {
 const dm = new T.Object3D(),
   col = new T.Color(),
   gPre = new T.MeshBasicMaterial({ colorWrite: false }),
+  /* what is still to be built: thin as glass, clearer along its edges */
   gMat = new T.MeshToonMaterial({
-    color: "#bfe6ff",
+    color: "#d9f1ff",
     gradientMap: gm,
     transparent: true,
     opacity: 0.3,
     depthWrite: false,
   });
+gMat.onBeforeCompile = (s) => {
+  s.uniforms.uN = uN;
+  s.fragmentShader =
+    "uniform float uN;\n" +
+    s.fragmentShader.replace(
+      "#include <opaque_fragment>",
+      "{float r=pow(1.-clamp(abs(normal.z),0.,1.),1.6);diffuseColor.a=mix(.26,.8,r);outgoingLight=mix(outgoingLight,mix(vec3(1.),vec3(.35,.55,1.),uN),r*.7);}\n#include <opaque_fragment>",
+    );
+};
 function site(name, c, x, z, chunks, start, ly, load) {
   const by = new Map(),
     n = chunks.length,
@@ -3185,7 +3373,11 @@ function site(name, c, x, z, chunks, start, ly, load) {
             const m = new T.Mesh(o.geometry, gMat);
             o.updateWorldMatrix(true, false);
             m.applyMatrix4(new T.Matrix4().copy(g0.matrixWorld).invert().multiply(o.matrixWorld));
-            gh.add(m);
+            const p = new T.Mesh(o.geometry, gPre);
+            p.applyMatrix4(m.matrix);
+            p.renderOrder = 5;
+            m.renderOrder = 6;
+            gh.add(p, m);
           }
         });
         S.obj.push({ ci, real, gh });
@@ -3279,6 +3471,7 @@ function site(name, c, x, z, chunks, start, ly, load) {
         o.gh.visible = !o.real.visible;
       });
       S.dirty = 0;
+      snowDue ||= 0.8;
     }
     S.sets.forEach((s) => {
       if (s.d) {
@@ -3636,6 +3829,17 @@ const ST2 = ["#f7dcae", "#ffe9c8", "#eec88c", "#fbe2ba", "#e5b97a"],
         },
       ]);
   };
+const CLOTH = (() => {
+  const s = new T.Shape();
+  [
+    [-0.2, 0],
+    [0.2, 0],
+    [0.2, -0.86],
+    [0, -0.68],
+    [-0.2, -0.86],
+  ].forEach((p, i) => s[i ? "lineTo" : "moveTo"](...p));
+  return new T.ExtrudeGeometry(s, { depth: 0.03, bevelEnabled: false });
+})();
 const TWR = [
     [-2, -1.25, 12],
     [2, -1.25, 12],
@@ -3677,7 +3881,28 @@ for (let k = 0; k < 16; k++) {
       CS.push([
         {
           obj: (g) => {
-            M(cone(0.98, 1.7, 1, 28), "#f08a1c", OD, 0.055, g, a, y + 0.72, b);
+            M(cone(0.98, 1.7, 1, 28), "#e57f14", OD, 0.055, g, a, y + 0.72, b);
+            tiled(
+              G(g, a, 0, b),
+              y - 0.13,
+              ["#f9a03c", "#ef8a1e"],
+              OD,
+              "ct",
+              0.98,
+              0.06,
+              1.7,
+              6,
+              0.36,
+            );
+            /* a slit to look out of, on both sides you can see */
+            for (const [t, d] of [
+              [0.12, 0],
+              [PI / 2 - 0.12, 1],
+            ]) {
+              const w = G(g, a, y - 1.15 - d * 0.55, b, t);
+              M(box(0.4, 0.74, 0.14, 0.14), "#fff3dc", OD, 0.028, w, 0, 0, 0.83);
+              M(box(0.2, 0.52, 0.14, 0.09), glow, null, 0, w, 0, 0, 0.86);
+            }
             M(cyl(0.04, 0.04, 0.9, 8), WD, WDD, 0.025, g, a, y + 1.9, b);
             M(
               cone(0.2, 0.62, 0.25, 4),
@@ -3710,6 +3935,15 @@ for (let k = 0; k < 16; k++) {
           for (const q of [-0.26, 0, 0.26])
             M(box(0.05, 1.05, 0.04, 0.01), WDD, null, 0, g, q, Y0 + 0.42, 1.48);
           M(ell(0.07, 0.07, 0.05), "#ffd84d", null, 0, g, 0.34, Y0 + 0.4, 1.5);
+          for (const [q, c, d] of [
+            [-1, BL, BD],
+            [1, PK, PD],
+          ]) {
+            const h = G(g, q * 0.93, Y0 + 1.18, 1.6);
+            M(cyl(0.03, 0.03, 0.52, 8), WD, WDD, 0.02, h, 0, 0.02, 0, 0, 0, PI / 2);
+            M(CLOTH, c, d, 0.025, h);
+            M(ell(0.09, 0.09, 0.02), "#fff", null, 0, h, 0, -0.42, 0.03);
+          }
         },
       },
     ]);
@@ -3759,6 +3993,25 @@ for (let k = 0; k < 16; k++) {
             y + 0.68,
             -0.2,
           );
+          tiled(
+            G(g, 0, 0, -0.2),
+            y - 0.17,
+            ["#e8811c", "#d8700f"],
+            "#8f4600",
+            "ck",
+            0.95,
+            0.03,
+            1.7,
+            6,
+            0.34,
+            false,
+          );
+          for (const t of [0, PI / 2])
+            for (const x of [-0.27, 0.27]) {
+              const w = G(g, 0, y - 1, -0.2, t);
+              M(box(0.36, 0.78, 0.14, 0.16), "#fff3dc", OD, 0.028, w, x, 0, t ? 0.9 : 0.78);
+              M(box(0.2, 0.58, 0.14, 0.09), glow, null, 0, w, x, 0, t ? 0.93 : 0.81);
+            }
           M(ell(0.14, 0.14, 0.14), "#ffd84d", OD, 0.035, g, 0, y + 1.6, -0.2);
         },
       },
@@ -4149,6 +4402,7 @@ const MAKE = {
 {
   const K = {
     T,
+    tiled,
     M,
     G,
     box,
@@ -4331,6 +4585,7 @@ function grow(k) {
   });
   dm.rotation.set(0, 0, 0);
   layB();
+  snowDue ||= 0.4;
 }
 const PILE = PJ.map((k) => W2L(k, ...TYPES[I[k].type].pile));
 const FALLW = HOMES._fall;
@@ -4501,6 +4756,12 @@ function helmet(h, y, z, q, boss, c) {
   M(ell(q * 0.8, 0.028, q * 0.62), boss ? c : "#ffc933", o, 0.028, g, 0, 0, q * 0.82, 0.12);
 }
 function animal(k, boss, zz) {
+  furry = true;
+  const a = animal0(k, boss, zz);
+  furry = false;
+  return a;
+}
+function animal0(k, boss, zz) {
   const r = G(sc),
     b = G(r),
     h = G(b),
@@ -7189,7 +7450,8 @@ const sky = new T.Mesh(
     uniforms: { uN, uT, uA: { value: 1 }, uO: { value: new T.Vector2() } },
     vertexShader: "varying vec2 u;void main(){u=uv;gl_Position=vec4(position.xy,0.,1.);}",
     fragmentShader: `varying vec2 u;uniform float uN,uT,uA;uniform vec2 uO;float h(vec2 p){return fract(sin(dot(p,vec2(12.98,78.23)))*43758.5);}
-void main(){vec3 d=mix(${glsl(TH.sky[1])},${glsl(TH.sky[0])},smoothstep(0.,.9,u.y)),n=mix(vec3(.052,.050,.150),vec3(.012,.018,.062),smoothstep(0.,1.,u.y));vec3 c=mix(d,n,uN);vec2 q=(u*vec2(uA,1.)+uO)*17.,i=floor(q),f=fract(q)-.5;float k=h(i);if(k>.62){vec2 o=vec2(h(i+3.),h(i+7.))*.3-.15;float s=.035+.05*h(i+11.),l=length(f-o),w=.65+.35*sin(uT*(1.+k*2.)+k*40.);c+=uN*w*(smoothstep(s,s*.35,l)*vec3(.9,.92,1.)*(.35+h(i+5.)*.6)+smoothstep(s*4.,0.,l)*.05);}gl_FragColor=vec4(c,1.);
+float v(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(h(i),h(i+vec2(1.,0.)),f.x),mix(h(i+vec2(0.,1.)),h(i+vec2(1.,1.)),f.x),f.y);}
+void main(){vec3 d=mix(${glsl(TH.sky[1])},${glsl(TH.sky[0])},smoothstep(0.,.9,u.y)),n=mix(vec3(.052,.050,.150),vec3(.012,.018,.062),smoothstep(0.,1.,u.y));vec3 c=mix(d,n,uN);vec2 e=(u*vec2(uA,1.)+uO*.6)*vec2(1.5,3.4)+vec2(uT*.006,0.);float y=v(e)*.5+v(e*2.1+7.)*.3+v(e*4.3+3.)*.2;c=mix(c,mix(vec3(1.),vec3(.13,.13,.32),uN),smoothstep(.42,.8,y)*mix(.5,.34,uN));vec2 q=(u*vec2(uA,1.)+uO)*17.,i=floor(q),f=fract(q)-.5;float k=h(i);if(k>.62){vec2 o=vec2(h(i+3.),h(i+7.))*.3-.15;float s=.035+.05*h(i+11.),l=length(f-o),w=.65+.35*sin(uT*(1.+k*2.)+k*40.);c+=uN*w*(smoothstep(s,s*.35,l)*vec3(.9,.92,1.)*(.35+h(i+5.)*.6)+smoothstep(s*4.,0.,l)*.05);}gl_FragColor=vec4(c,1.);
 #include <colorspace_fragment>
 }`,
   }),
@@ -7531,7 +7793,6 @@ function draw(k) {
   hemi.groundColor.set("#ffdcb8").lerp(col.set("#4a4f86"), night);
   sun.color.set("#fff3dc").lerp(col.set("#a9baff"), night);
   pl.intensity = night * 13 + 1.5;
-  CM.forEach((m) => m.color.set(m.userData.cl).lerp(col.set("#3b456f"), night * 0.85));
   rip.forEach((m, i) => {
     const u = (time * 0.22 + i / 3) % 1;
     m.scale.setScalar(0.25 + u * 1.25);
@@ -7723,8 +7984,47 @@ function loop(t) {
   last = t;
   if (ED.on) ED.tick(dt);
   else if (!still) sim(dt);
+  if (high && snowDue > 0 && !ED.on && (fr < 2 || (snowDue -= dt) <= 0)) {
+    snowMap();
+    snowDue = fr < 2 ? 0.5 : 0;
+  }
   draw(Math.min(1, dt * 7) || 0.01);
   if (fr == 1) requestAnimationFrame(() => farm.stands?.());
+}
+/* the farm from straight above, for the snow */
+const high =
+  SNOW &&
+  (() => {
+    const w = FAR.r - FAR.l + 24,
+      h = (FAR.t - FAR.d) / 0.58 + 24,
+      m = Math.max(w, h) / 2,
+      c = new T.OrthographicCamera(-m, m, m, -m, 0, 60),
+      rt = new T.WebGLRenderTarget(LITE ? 1024 : 2048, LITE ? 1024 : 2048);
+    rt.depthTexture = new T.DepthTexture(rt.width, rt.height, T.UnsignedIntType);
+    c.position.set(MID.x, 40, MID.z);
+    c.up.set(0, 0, -1);
+    c.lookAt(MID.x, 0, MID.z);
+    c.updateMatrixWorld();
+    SNOW.uH.value = rt.depthTexture;
+    SNOW.uHm.value
+      .set(0.5, 0, 0, 0.5, 0, 0.5, 0, 0.5, 0, 0, 0.5, 0.5, 0, 0, 0, 1)
+      .multiply(c.projectionMatrix)
+      .multiply(c.matrixWorldInverse);
+    return { c, rt, m: new T.MeshBasicMaterial({ side: T.DoubleSide }) };
+  })();
+function snowMap() {
+  const away = [sky, AIR?.m, ...clouds, ...A.map((a) => a.r), ...S.flatMap((s) => s.live || [])];
+  for (const k in HOMES) away.push(...HOMES[k].in.map((a) => a.r));
+  const was = away.filter((o) => o?.visible);
+  was.forEach((o) => (o.visible = false));
+  gMat.visible = gPre.visible = false;
+  sc.overrideMaterial = high.m;
+  ren.setRenderTarget(high.rt);
+  ren.render(sc, high.c);
+  ren.setRenderTarget(null);
+  sc.overrideMaterial = null;
+  gMat.visible = gPre.visible = true;
+  was.forEach((o) => (o.visible = true));
 }
 /* A picture of the whole farm, without its animals. T3 puts it up the next time it opens, until the
    real farm is built: see farmPicture.ts and opening.js. */

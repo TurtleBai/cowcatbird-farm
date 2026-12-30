@@ -16,6 +16,7 @@ export function homes(K) {
       glow,
       leafy,
       flat,
+      tiled,
       lathe,
       tor,
       lamp,
@@ -183,6 +184,7 @@ export function homes(K) {
           -q * an - q * 0.05,
         );
       }
+    tiled(lid, 2.52, [RF, "#e3735c"], RK, "dog", 3.3, 0.12, 2.56, 7, 0.66, 3.2);
     M(box(0.5, 0.24, 6.86, 0.1), "#fbe6c6", D, 0.04, lid, 0, 5.12, 0);
     M(box(0.8, 1.4, 0.8, 0.06), "#c9835f", D, 0.045, lid, -1.5, 4.7, -1.5);
     M(box(0.98, 0.2, 0.98, 0.05), "#fff", D, 0.035, lid, -1.5, 5.4, -1.5);
@@ -333,10 +335,11 @@ export function homes(K) {
         ),
         m
       );
-    for (let i = 0; i < 26; i++) {
-      const p = on(i * 2.4 + 1.2, 0.16 + ((i * 7) % 11) * 0.075);
+    for (let i = 0; i < 46; i++) {
+      const p = on(i * 2.4 + 1.2, 0.12 + ((i * 7) % 17) * 0.05);
       const f = Math.abs(Math.atan2(p[0], p[2]) - F);
-      if (f < 1.1 && p[1] < 2.4) continue;
+      /* not on the door or the windows */
+      if ((f < 0.52 && p[1] < 2.7) || (f < 1.12 && p[1] > 0.7 && p[1] < 2.4)) continue;
       const g = out(G(lid, ...p), p);
       if (i % 3)
         for (const a of [0, 2, 4])
@@ -414,8 +417,8 @@ export function homes(K) {
       v.rotation.x = -0.4;
       M(tor(0.42, 0.11, 26), "#b98a5f", WDK, 0.035, v);
       M(ell(0.41, 0.41, 0.08), glow, null, 0, v);
-      M(box(0.06, 0.82, 0.12, 0.01), "#b98a5f", null, 0, v);
-      M(box(0.82, 0.06, 0.12, 0.01), "#b98a5f", null, 0, v);
+      M(box(0.06, 0.82, 0.12, 0.01), "#b98a5f", null, 0, v, 0, 0, 0.05);
+      M(box(0.82, 0.06, 0.12, 0.01), "#b98a5f", null, 0, v, 0, 0, 0.05);
     }
     /* the carrot on top says who lives here */
     const c = G(lid, 0.1, 3.3, 0.1);
@@ -831,8 +834,8 @@ export function homes(K) {
         v = G(w, 0, 1.75, R + 0.08);
       M(tor(0.42, 0.11, 24), "#c98a4d", D, 0.035, v);
       M(ell(0.41, 0.41, 0.08), glow, null, 0, v);
-      M(box(0.06, 0.82, 0.12, 0.01), "#c98a4d", null, 0, v);
-      M(box(0.82, 0.06, 0.12, 0.01), "#c98a4d", null, 0, v);
+      M(box(0.06, 0.82, 0.12, 0.01), "#c98a4d", null, 0, v, 0, 0, 0.05);
+      M(box(0.82, 0.06, 0.12, 0.01), "#c98a4d", null, 0, v, 0, 0, 0.05);
     }
     lamp(f, -1.75, 2.0, R - 0.15, 1.15, D);
     /* shelf mushrooms on the bark */

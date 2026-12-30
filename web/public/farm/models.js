@@ -234,9 +234,9 @@ export function models(K) {
       if (k == 5)
         L.push(
           piece((g) => {
-            const d = G(g, 0, 0.2, at0(1) + 0.1);
+            const d = G(g, 0, 0.2, at0(1) + 0.24);
             d.rotation.x = -0.1;
-            M(box(1.16, 1.9, 0.2, 0.3), "#8a5a34", LINE, 0.045, d, 0, 0.95, 0);
+            M(box(1.16, 1.9, 0.44, 0.3), "#8a5a34", LINE, 0.045, d, 0, 0.95, -0.12);
             M(box(0.92, 1.66, 0.12, 0.24), "#00a2f2", "#0072b5", 0.03, d, 0, 0.88, 0.1);
             for (const x of [-0.23, 0, 0.23])
               M(box(0.03, 1.4, 0.02, 0.005), "#0072b5", null, 0, d, x, 0.86, 0.17);
@@ -429,6 +429,8 @@ export function models(K) {
         for (let i = 0; i < 15; i++) {
           const a = (i / 15) * PI * 2 + 0.2,
             z = 0.42 + ((i * 37) % 10) * 0.035;
+          /* leave the way to the door free */
+          if (Math.abs(a - F) < 0.48) continue;
           M(
             memo("lhr" + (i % 4), () =>
               new T.DodecahedronGeometry(1, 0).scale(1, 0.8 + (i % 3) * 0.12, 0.9),
@@ -487,8 +489,8 @@ export function models(K) {
             const w = G(g, k == 8 ? 0.35 : -0.3, y, r0(y) + 0.07, k == 8 ? 0.22 : -0.2);
             M(tor(0.34, 0.09, 24), "#fff", LINE, 0.035, w);
             M(ell(0.33, 0.33, 0.06), glow, null, 0, w);
-            M(box(0.05, 0.62, 0.1, 0.01), "#fff", null, 0, w);
-            M(box(0.62, 0.05, 0.1, 0.01), "#fff", null, 0, w);
+            M(box(0.05, 0.62, 0.1, 0.01), "#fff", null, 0, w, 0, 0, 0.05);
+            M(box(0.62, 0.05, 0.1, 0.01), "#fff", null, 0, w, 0, 0, 0.05);
           }),
         );
     }
@@ -792,9 +794,13 @@ void main(){float e=abs(normalize(n).z);gl_FragColor=vec4(1.,.9,.62,k*pow(1.-t,1
         }),
       ),
     );
-    const sailG = (w, h, b) =>
-        memo("sail" + [w, h, b], () => {
-          const g = new T.BoxGeometry(w, h, 0.06, 10, 8, 1),
+    /* with at: only a stripe of it, just in front of the cloth */
+    const sailG = (w, h, b, at) =>
+        memo("sail" + [w, h, b, at], () => {
+          const g =
+              at === undefined
+                ? new T.BoxGeometry(w, h, 0.06, 10, 8, 1)
+                : new T.BoxGeometry(0.17, h * 0.97, 0.03, 2, 8, 1).translate(at * w, 0, 0.03),
             p = g.attributes.position;
           for (let i = 0; i < p.count; i++) {
             const u = p.getX(i) / (w / 2),
@@ -823,16 +829,7 @@ void main(){float e=abs(normalize(n).z);gl_FragColor=vec4(1.,.9,.62,k*pow(1.-t,1
             M(ell(r, r * 0.85, 0.05), "#ff9600", null, 0, f, a, b, 0.44 - (a * a + b * b) * 0.3);
         else
           for (const u of [-0.31, 0, 0.31])
-            M(
-              box(0.16, h * 0.86, 0.03, 0.01),
-              "#ffc93f",
-              null,
-              0,
-              f,
-              u * w,
-              -0.02,
-              0.4 - u * u * 1.6,
-            ).castShadow = false;
+            M(sailG(w, h, 0.42, u), "#ffc93f", null, 0, f).castShadow = false;
         wind.push(f);
         return [f];
       });

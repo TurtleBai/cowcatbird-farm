@@ -28,6 +28,7 @@ export function models2(K) {
       lathe,
       tor,
       flat,
+      tiled,
       three,
       stock,
       WOOD,
@@ -207,9 +208,10 @@ export function models2(K) {
       [0.72, 0.05, 0.8],
     ].reduce((y, [a, b, h], i) => {
       L.push(
-        piece((_, w) =>
-          M(roof(a, b, h), i % 2 ? "#57ab9f" : "#3f8f86", "#1f4f4c", 0.05, w, 0, y + h / 2, 0),
-        ),
+        piece((_, w) => {
+          M(roof(a, b, h), "#37817a", "#1f4f4c", 0.05, w, 0, y + h / 2, 0);
+          tiled(w, y, ["#4fa297", "#41918a"], "#1f4f4c", "ck" + i, a / 2, b / 2, h, 2, 0.42, false);
+        }),
       );
       return y + h - 0.02;
     }, 8.34);
@@ -272,7 +274,7 @@ export function models2(K) {
       if (k == 5)
         L.push(
           piece((g) => {
-            const d = G(g, 0, 0.5, RR + 0.06);
+            const d = G(g, 0, 0.5, RR + 0.16);
             M(box(1.3, 1.85, 0.3, 0.4), "#6d8fe8", "#33489a", 0.045, d, 0, 0.88, 0);
             M(box(0.98, 1.54, 0.3, 0.3), "#33489a", null, 0, d, 0, 0.74, 0.05);
             for (const x of [-0.25, 0.25])
@@ -430,8 +432,8 @@ export function models2(K) {
               const s = G(g, x, 2.75, Math.sqrt(1.5 ** 2 - x * x) + 0.1, x * 0.72);
               M(tor(0.31, 0.08, 24), "#a9713f", LINE, 0.032, s);
               M(ell(0.3, 0.3, 0.06), glow, null, 0, s);
-              M(box(0.05, 0.6, 0.1, 0.01), "#a9713f", null, 0, s);
-              M(box(0.6, 0.05, 0.1, 0.01), "#a9713f", null, 0, s);
+              M(box(0.05, 0.6, 0.1, 0.01), "#a9713f", null, 0, s, 0, 0, 0.05);
+              M(box(0.6, 0.05, 0.1, 0.01), "#a9713f", null, 0, s, 0, 0, 0.05);
             }
           }),
         );
@@ -486,19 +488,30 @@ export function models2(K) {
     for (let k = 0; k < N; k++)
       L.push(
         piece((_, w) => {
-          const P = [[0, pr(k / N)[1]]];
-          for (let i = 0; i <= 5; i++) P.push(pr((k + i / 5) / N));
-          P.push([0, pr((k + 1) / N)[1]]);
+          const P = [];
+          for (let i = 0; i <= 8; i++) P.push(pr((k + i / 8) / N));
+          /* the cut, until the next ring covers it */
+          if (k < N - 1)
+            M(
+              memo("mcut" + k, () => new T.CircleGeometry(P[8][0] * 0.985, 40).rotateX(-PI / 2)),
+              "#ffe9cf",
+              null,
+              0,
+              w,
+              0,
+              Y + 0.23 + P[8][1],
+              0,
+            );
           M(
             memo(
               "mcap" + k,
               () =>
                 new T.LatheGeometry(
                   P.map((p) => new T.Vector2(Math.max(0, p[0]), p[1])),
-                  40,
+                  48,
                 ),
             ),
-            RED[k % 2],
+            RED[0],
             "#8d2a22",
             0.045,
             w,
@@ -616,6 +629,43 @@ export function models2(K) {
     return s;
   }
 
+  /* a round length of a curve in the x-y plane, from u0 to u1 */
+  function limb(curve, size, u0, u1, from = { x: 0, y: 0 }) {
+    const P = [],
+      N = [],
+      X = [],
+      n = 24,
+      m = 5,
+      o = new T.Vector3(),
+      t = new T.Vector3();
+    for (let j = 0; j <= m; j++) {
+      const u = u0 + ((u1 - u0) * j) / m,
+        r = size(u);
+      curve.getPoint(u, o);
+      curve.getTangent(u, t);
+      /* how fast it gets thinner tilts the light, so the joints do not show */
+      const e = 0.01,
+        k = (size(Math.min(1, u + e)) - size(Math.max(0, u - e))) / (2 * e * curve.getLength());
+      for (let i = 0; i <= n; i++) {
+        const a = (i / n) * Math.PI * 2,
+          c = Math.cos(a),
+          z = Math.sin(a);
+        P.push(o.x - from.x - t.y * c * r, o.y - from.y + t.x * c * r, z * r * 0.96);
+        const v = new T.Vector3(-t.y * c - t.x * k, t.x * c - t.y * k, z).normalize();
+        N.push(v.x, v.y, v.z);
+        if (i < n && j < m) {
+          const q = j * (n + 1) + i;
+          X.push(q, q + 1, q + n + 1, q + 1, q + n + 2, q + n + 1);
+        }
+      }
+    }
+    const g = new T.BufferGeometry();
+    g.setAttribute("position", new T.Float32BufferAttribute(P, 3));
+    g.setAttribute("normal", new T.Float32BufferAttribute(N, 3));
+    g.setIndex(X);
+    return g;
+  }
+
   /* dinosaur */
   function dino(q) {
     const L = [],
@@ -639,7 +689,29 @@ export function models2(K) {
     ])
       L.push(
         piece((g) => {
-          M(cyl(0.46, 0.54, 1.5, 22), C[z > 0 ? 0 : 1], LINE, 0.045, g, x, 0.95, z);
+          M(
+            lathe(
+              "dleg",
+              [
+                [0.001, 0],
+                [0.5, 0.01],
+                [0.6, 0.14],
+                [0.5, 0.36],
+                [0.45, 0.7],
+                [0.56, 1.2],
+                [0.66, 1.6],
+              ],
+              24,
+            ),
+            C[0],
+            LINE,
+            0.045,
+            g,
+            x,
+            0.16,
+            z,
+          );
+          M(ell(0.8, 0.88, 0.42), C[0], LINE, 0.045, g, x * 0.96, 2.02, z * 1.24);
           for (const a of [-0.5, 0, 0.5])
             M(
               ell(0.13, 0.12, 0.1),
@@ -647,9 +719,9 @@ export function models2(K) {
               LINE,
               0.022,
               g,
-              x + Math.sin(a + 0.35) * 0.5,
-              0.3,
-              z + Math.cos(a + 0.35) * 0.5,
+              x + Math.sin(a + 0.35) * 0.56,
+              0.28,
+              z + Math.cos(a + 0.35) * 0.56,
             );
         }),
       );
@@ -732,33 +804,7 @@ export function models2(K) {
       L.push(
         piece((g) =>
           M(
-            memo("dneck" + i, () => {
-              const P = [],
-                X = [],
-                n = 24,
-                m = 5,
-                o = new T.Vector3(),
-                t = new T.Vector3();
-              for (let j = 0; j <= m; j++) {
-                const u = (i + j / m) / 5;
-                NC.getPoint(u, o);
-                NC.getTangent(u, t);
-                for (let k = 0; k <= n; k++) {
-                  const a = (k / n) * PI * 2,
-                    c = Math.cos(a) * nr(u);
-                  P.push(o.x - t.y * c, o.y + t.x * c, Math.sin(a) * nr(u) * 0.96);
-                  if (k < n && j < m) {
-                    const q = j * (n + 1) + k;
-                    X.push(q, q + 1, q + n + 1, q + 1, q + n + 2, q + n + 1);
-                  }
-                }
-              }
-              const e = new T.BufferGeometry();
-              e.setAttribute("position", new T.Float32BufferAttribute(P, 3));
-              e.setIndex(X);
-              e.computeVertexNormals();
-              return e;
-            }),
+            memo("dneck" + i, () => limb(NC, nr, i / 5, (i + 1) / 5)),
             C[0],
             LINE,
             0.045,
@@ -802,24 +848,48 @@ export function models2(K) {
         }
       }),
     );
-    const tl = [
-      [-1.95, 2.35, 0.82],
-      [-2.5, 2.0, 0.66],
-      [-2.95, 1.62, 0.52],
-      [-3.3, 1.28, 0.4],
-      [-3.58, 1.02, 0.29],
-      [-3.8, 0.86, 0.19],
-    ];
-    tl.forEach(([x, y, r], i) =>
+    /* the tail is one smooth line too; its six lengths bend at their joints */
+    const TC = new T.CatmullRomCurve3(
+        [
+          [-1.35, 2.58],
+          [-2.1, 2.2],
+          [-2.7, 1.6],
+          [-3.25, 1.1],
+          [-3.8, 0.84],
+          [-4.3, 0.9],
+        ].map(([x, y]) => new T.Vector3(x, y, 0)),
+      ),
+      tr = (u) => 0.9 * (1 - u) ** 1.15 + 0.1,
+      sway = (t, u) => Math.sin(t * 1.3 - u * 3) * 0.6 * u * u;
+    for (let i = 0; i < 6; i++)
       L.push(
         piece((g) => {
-          const t = G(g, x, y, 0);
-          M(ell(r, r * 0.95, r * 0.94), C[i % 2], LINE, 0.045, t);
-          tail.push([t, i]);
+          const p0 = TC.getPoint(i / 6),
+            p1 = TC.getPoint((i + 1) / 6),
+            t = G(g, p0.x, p0.y, 0);
+          M(
+            memo("dtail" + i, () => limb(TC, tr, i / 6, (i + 1) / 6, p0)),
+            C[0],
+            LINE,
+            0.045,
+            t,
+          );
+          const e = tr((i + 1) / 6);
+          if (!i) M(ell(0.985, 0.985, 0.95), C[0], null, 0, t);
+          M(
+            ell(e * 0.985, e * 0.985, e * 0.95),
+            C[0],
+            i == 5 ? LINE : null,
+            0.045,
+            t,
+            p1.x - p0.x,
+            p1.y - p0.y,
+            0,
+          );
+          tail.push([t, i / 6, p0.x - p1.x]);
           return [t];
         }),
-      ),
-    );
+      );
     const plate = () =>
       flat(
         "dpl",
@@ -840,8 +910,9 @@ export function models2(K) {
       [0.32, 3.84, 1.12, 0.1],
       [-0.58, 3.78, 1.12, -0.16],
       [-1.42, 3.4, 0.98, -0.5],
-      [-2.1, 2.98, 0.76, -0.66],
-      [-2.66, 2.46, 0.58, -0.72],
+      [-2.02, 3.08, 0.78, -0.62],
+      [-2.54, 2.68, 0.6, -0.76],
+      [-3.02, 2.1, 0.44, -0.78],
     ].forEach(([x, y, s, r], i) =>
       L.push(
         piece((g) =>
@@ -879,7 +950,11 @@ export function models2(K) {
         h.rotation.z = Math.sin(t * 0.8) * 0.06 * k;
         h.rotation.y = Math.sin(t * 0.45) * 0.32 * k - 0.25 * k;
       });
-      tail.forEach(([g, i]) => (g.position.z = Math.sin(t * 1.3 - i * 0.5) * 0.07 * i * k));
+      tail.forEach(([g, u, l]) => {
+        const z = sway(t, u) * k;
+        g.position.z = z;
+        g.rotation.y = Math.atan2(sway(t, u + 1 / 6) * k - z, l);
+      });
     };
     scaf(-1.9, -1.9, 4, 4, F);
     stock(box(0.6, 0.36, 0.42, 0.12), C, LINE, spot(-36, 5), 0.66, 0.36, 0.46);
@@ -1061,6 +1136,18 @@ export function models2(K) {
       moving(up, 0, (w) => {
         M(ell(0.42, 0.14, 0.42), "#ffc93f", "#a05a00", 0.04, w, 0, 2.9 + H - 0.02, 0);
         /* a string of little flags round the middle */
+        M(
+          memo("bstr", () =>
+            new T.TorusGeometry(prof(0.3)[0] + 0.16, 0.022, 5, 48).rotateX(PI / 2),
+          ),
+          LINE,
+          null,
+          0,
+          w,
+          0,
+          2.9 + H * 0.3,
+          0,
+        );
         for (let i = 0; i < 16; i++) {
           const a = (i / 16) * PI * 2,
             [r] = prof(0.3);
@@ -1334,16 +1421,7 @@ export function models2(K) {
             const a0 = (j / M2) * PI * 2;
             M(
               memo("rf" + j, () => {
-                const g = new T.CylinderGeometry(
-                    0.14,
-                    3.02,
-                    1.75,
-                    4,
-                    6,
-                    true,
-                    a0,
-                    (PI * 2) / M2 + 0.004,
-                  ),
+                const g = new T.CylinderGeometry(0.14, 3.02, 1.75, 4, 6, true, a0, (PI * 2) / M2),
                   p = g.attributes.position;
                 for (let n = 0; n < p.count; n++) {
                   const v = (p.getY(n) + 0.875) / 1.75,
@@ -1375,7 +1453,7 @@ export function models2(K) {
               0.03,
               w,
               Math.sin(a) * 2.95,
-              Y + 0.18,
+              Y + 0.13,
               Math.cos(a) * 2.95,
               0,
               a,

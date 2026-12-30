@@ -23,7 +23,7 @@ const plains = {
     ["#ff9cc8", "#ffb9d9"],
     ["#ffc14d", "#ffd684"],
   ],
-  cloud: ["#ffffff", "#e3e9f4"],
+  cloud: ["#ffffff", "#c3cfe8"],
   water: ["#ecd3a0", "#a6e4f7", "#74cdf0", "#4fb4e4"],
   butterflies: true,
 };
