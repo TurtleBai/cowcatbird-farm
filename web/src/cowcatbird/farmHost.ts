@@ -1,6 +1,7 @@
 import { isElectron } from "../env";
 import type { Animal, Crew } from "./animals";
 import { FARM_NAME } from "./CowcatbirdMark";
+import { hangPicture, hasFarmPicture } from "./farmPicture";
 import type { FarmState } from "./farmState";
 import type { FarmIcons } from "./ProjectIcons";
 
@@ -23,6 +24,8 @@ export interface FarmBridge {
   connect: () => void;
   /** Absent in the pop-out itself. */
   popOut?: () => void;
+  /** The farm has the whole page, as it does when T3 opens on it. */
+  front?: boolean;
 }
 
 type FrameSide = FarmBridge & {
@@ -31,6 +34,10 @@ type FrameSide = FarmBridge & {
   resting: boolean;
   /** Set by the farm once it stands: stops and starts its drawing. */
   rest?: (resting: boolean) => void;
+  /** Its picture is up while it is being built. */
+  readonly pictured: boolean;
+  /** Called by the farm once its first frame is on screen. */
+  readonly stands: () => void;
 };
 
 export interface FarmHost {
@@ -60,6 +67,9 @@ interface Farm {
   readonly side: FrameSide;
   listener: ((state: FarmFeed) => void) | null;
   onReady: (() => void) | null;
+  standing: boolean;
+  seen: boolean;
+  takeDown: ((fade: boolean) => void) | null;
 }
 
 function makeFarm(home: Document, resting: boolean): Farm {
@@ -69,9 +79,18 @@ function makeFarm(home: Document, resting: boolean): Farm {
     frame,
     listener: null,
     onReady: null,
+    standing: false,
+    seen: false,
+    takeDown: null,
     side: {
       ...UNUSED,
       resting,
+      pictured: home === document && hasFarmPicture(),
+      stands: () => {
+        farm.standing = true;
+        farm.takeDown?.(true);
+        farm.takeDown = null;
+      },
       on: (listener) => {
         farm.listener = listener;
         farm.onReady?.();
@@ -165,15 +184,22 @@ export function showFarm(slot: HTMLElement, options: { readonly onReady: () => v
   }
   farm.onReady = options.onReady;
   move(farm.frame, slot);
+  if (shared && !farm.seen) farm.takeDown = hangPicture(slot);
+  farm.seen = true;
+  // A farm that was built out of sight still needs a moment to come on screen.
+  if (farm.standing) requestAnimationFrame(() => requestAnimationFrame(farm.side.stands));
   setResting(farm, false);
   return {
     use: (bridge) => {
       delete farm.side.popOut;
+      delete farm.side.front;
       Object.assign(farm.side, bridge);
     },
     send: (state) => farm.listener?.(state),
     release: () => {
       farm.onReady = null;
+      farm.takeDown?.(false);
+      farm.takeDown = null;
       Object.assign(farm.side, UNUSED);
       if (!shared) return farm.frame.remove();
       inUse = false;

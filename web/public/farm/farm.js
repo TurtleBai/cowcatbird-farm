@@ -12,7 +12,7 @@ import { editor } from "./edit.js";
 import { nature } from "./nature.js";
 import { ocean } from "./sea.js";
 import { props } from "./props.js";
-import { softBox, weld } from "./shapes.js";
+import { moveIn, pipe, renumber, softBox, weld } from "./shapes.js";
 import { SLOTS, bridges, place as cellPlace, settle, slotOf } from "./layout.js";
 import { THEMES } from "./themes.js";
 
@@ -28,6 +28,11 @@ const keep = {
   set(k, v) {
     try {
       localStorage.setItem("cowcatbird:" + k, JSON.stringify(v));
+    } catch {}
+  },
+  drop(k) {
+    try {
+      localStorage.removeItem("cowcatbird:" + k);
     } catch {}
   },
 };
@@ -300,23 +305,9 @@ const cone = (r, h, sz = 1, n = 20) =>
   memo("k" + [r, h, sz, n], () => new T.ConeGeometry(r, h, n).scale(1, 1, sz));
 const cap = (r, l) =>
   memo("p" + [r, l], () => new T.CapsuleGeometry(r, l, r < 0.07 ? 3 : 4, r < 0.07 ? 8 : 10));
-/* tubes come out of three.js open at both ends, so each end gets a ball */
-const ends3 = (g, L) => {
-  const q = mergeGeometries([
-    g,
-    ...L.map(([p, r]) => new T.SphereGeometry(r, 10, 7).translate(...p)),
-  ]);
-  g.dispose();
-  return q;
-};
-/* three.js measures a curve in 200 steps; short bits of wood and rope need far fewer */
-const curve = (pts) => {
-  const c = new T.CatmullRomCurve3(pts.map((p) => V(...p)));
-  c.arcLengthDivisions = 50;
-  return c;
-};
+/* the ends get a ball each, or you could look inside */
 const tube = (pts, r) =>
-  ends3(new T.TubeGeometry(curve(pts), r < 0.06 ? 16 : 24, r, r < 0.06 ? 6 : 8), [
+  pipe(pts, r < 0.06 ? 16 : 24, r, r < 0.06 ? 6 : 8, [
     [pts[0], r],
     [pts.at(-1), r],
   ]);
@@ -383,40 +374,29 @@ function bake(root, skip) {
     const P = new Float32Array(np * 3),
       N = new Int8Array(np * 4),
       C = mt.vertexColors ? new Uint8Array(np * 4) : null,
+      /* four bytes are one colour, written in one go */
+      C4 = C && new Uint32Array(C.buffer),
       X = np > 65535 ? new Uint32Array(ni) : new Uint16Array(ni);
     let v0 = 0,
       i0 = 0;
     for (const [g, m, c] of L) {
-      /* written out by hand: this runs for every point of every shape */
-      const a = m.elements,
-        b = nm.getNormalMatrix(m).elements,
-        p = g.p.array,
-        n = g.n.array,
-        ps = g.p.itemSize,
-        ns = g.n.itemSize;
-      for (let i = 0; i < g.p.count; i++) {
-        const j = v0 + i,
-          x = p[i * ps],
-          y = p[i * ps + 1],
-          z = p[i * ps + 2],
-          u = n[i * ns],
-          v = n[i * ns + 1],
-          t = n[i * ns + 2],
-          e = b[0] * u + b[3] * v + b[6] * t,
-          f = b[1] * u + b[4] * v + b[7] * t,
-          h = b[2] * u + b[5] * v + b[8] * t,
-          l = 127 / (Math.sqrt(e * e + f * f + h * h) || 1);
-        P[j * 3] = a[0] * x + a[4] * y + a[8] * z + a[12];
-        P[j * 3 + 1] = a[1] * x + a[5] * y + a[9] * z + a[13];
-        P[j * 3 + 2] = a[2] * x + a[6] * y + a[10] * z + a[14];
-        N[j * 4] = Math.round(e * l);
-        N[j * 4 + 1] = Math.round(f * l);
-        N[j * 4 + 2] = Math.round(h * l);
-      }
+      const { p, n } = g;
+      moveIn(
+        P,
+        N,
+        v0,
+        p.array,
+        p.itemSize,
+        n.array,
+        n.itemSize,
+        p.count,
+        m.elements,
+        nm.getNormalMatrix(m).elements,
+      );
       if (C)
         if (g.c) C.set(g.c.array.subarray(0, g.p.count * 4), v0 * 4);
-        else for (let j = v0 * 4, e = j + g.p.count * 4; j < e; j++) C[j] = c[j & 3];
-      for (let i = 0; i < g.ix.length; i++) X[i0 + i] = g.ix[i] + v0;
+        else C4.fill(new Uint32Array(Uint8Array.from(c).buffer)[0], v0, v0 + g.p.count);
+      renumber(X, i0, g.ix, v0);
       v0 += g.p.count;
       i0 += g.ix.length;
     }
@@ -447,26 +427,8 @@ const BL = "#00a2f2",
   GR = TH.grass,
   GD = TH.line;
 /* wood that gets thinner along its length */
-const taper = (pts, r0, r1, pw = 1, n = r0 < 0.12 ? 14 : 22, rs = r0 < 0.12 ? 7 : 10) => {
-  const c = curve(pts),
-    g = new T.TubeGeometry(c, n, 1, rs),
-    p = g.attributes.position,
-    o = V(0, 0, 0);
-  for (let i = 0; i <= n; i++) {
-    c.getPointAt(i / n, o);
-    const k = r0 + (r1 - r0) * Math.pow(i / n, pw);
-    for (let j = 0; j <= rs; j++) {
-      const q = i * (rs + 1) + j;
-      p.setXYZ(
-        q,
-        o.x + (p.getX(q) - o.x) * k,
-        o.y + (p.getY(q) - o.y) * k,
-        o.z + (p.getZ(q) - o.z) * k,
-      );
-    }
-  }
-  return r1 > 0.03 ? ends3(g, [[pts.at(-1), r1]]) : g;
-};
+const taper = (pts, r0, r1, pw = 1, n = r0 < 0.12 ? 14 : 22, rs = r0 < 0.12 ? 7 : 10) =>
+  pipe(pts, n, (u) => r0 + (r1 - r0) * Math.pow(u, pw), rs, r1 > 0.03 ? [[pts.at(-1), r1]] : []);
 /* leafy canopies: hundreds of real leaves over a dark core, outlined only around the edge */
 const sil = (c, w, push) =>
   (hc["s" + c + w] ??= (() => {
@@ -1156,17 +1118,13 @@ function woven(p, rows, n, q) {
             a = a0 + sp * u + ph,
             w = Math.sin(u * PI),
             e = Q - 0.34 + Math.pow(w, 0.55) * 0.44 + Math.sin(u * PI * 3) * 0.05;
-          pts.push(
-            V(
-              Math.cos(a) * e,
-              y + d * q * 1.45 * (0.55 + 0.45 * w) + (u - 0.5) * 0.3,
-              Math.sin(a) * e,
-            ),
-          );
+          pts.push([
+            Math.cos(a) * e,
+            y + d * q * 1.45 * (0.55 + 0.45 * w) + (u - 0.5) * 0.3,
+            Math.sin(a) * e,
+          ]);
         }
-        by[(ci + (d > 0 ? 1 : 0)) % 4].push(
-          new T.TubeGeometry(new T.CatmullRomCurve3(pts), 14, q, 6),
-        );
+        by[(ci + (d > 0 ? 1 : 0)) % 4].push(pipe(pts, 14, q, 6, [], 200));
       }
     }
   });
@@ -1213,15 +1171,17 @@ function lining(p, Q, y, n) {
         z = Math.sin(a) * q,
         yy = y + (q / Q) ** 3 * 0.35 + R() * 0.06;
       g.push(
-        new T.TubeGeometry(
-          new T.CatmullRomCurve3([
-            V(x - Math.cos(h) * l, yy, z - Math.sin(h) * l),
-            V(x + R() * 0.15, yy + 0.09, z),
-            V(x + Math.cos(h) * l, yy, z + Math.sin(h) * l),
-          ]),
+        pipe(
+          [
+            [x - Math.cos(h) * l, yy, z - Math.sin(h) * l],
+            [x + R() * 0.15, yy + 0.09, z],
+            [x + Math.cos(h) * l, yy, z + Math.sin(h) * l],
+          ],
           6,
           0.05,
           5,
+          [],
+          200,
         ),
       );
     }
@@ -1479,24 +1439,13 @@ if (I.cat) {
       p = [];
     for (let i = 0; i <= n * 14; i++) {
       const a = (i / 14) * PI * 2;
-      p.push(
-        V(
-          Math.cos(a) * (q + 0.015),
-          y0 + 0.08 + (i / (n * 14)) * (h - 0.16),
-          Math.sin(a) * (q + 0.015),
-        ),
-      );
+      p.push([
+        Math.cos(a) * (q + 0.015),
+        y0 + 0.08 + (i / (n * 14)) * (h - 0.16),
+        Math.sin(a) * (q + 0.015),
+      ]);
     }
-    M(
-      new T.TubeGeometry(new T.CatmullRomCurve3(p), n * 14, 0.075, 5),
-      "#edd3a0",
-      null,
-      0,
-      b,
-      x,
-      0,
-      z,
-    );
+    M(pipe(p, n * 14, 0.075, 5, [], 200), "#edd3a0", null, 0, b, x, 0, z);
   };
   const cush = (x, y, z, q, c = P1, top = CR) => {
     M(cyl(q, q, 0.36, 36), c, PD, 0.055, b, x, y, z);
@@ -6574,6 +6523,7 @@ tog($("bm"), (v) => {
 tog($("bn"), (v) => {
   nT = v ? 1 : 0;
   W.classList.toggle("night", v);
+  if (fr) keep.drop("picture");
   try {
     localStorage.night = v ? 1 : "";
   } catch {}
@@ -7719,7 +7669,8 @@ function draw(k) {
   });
   paint(k);
 }
-if (!still && !sessionStorage.getItem("cowcatbird:view")) zoom *= 1.35;
+/* drifts in when it opens, unless its picture was up already: then it takes over right where that is */
+if (!still && !farm.pictured && !sessionStorage.getItem("cowcatbird:view")) zoom *= 1.35;
 let last = performance.now();
 let QL = 0,
   qa = 0,
@@ -7773,7 +7724,53 @@ function loop(t) {
   if (ED.on) ED.tick(dt);
   else if (!still) sim(dt);
   draw(Math.min(1, dt * 7) || 0.01);
+  if (fr == 1) requestAnimationFrame(() => farm.stands?.());
 }
+/* A picture of the whole farm, without its animals. T3 puts it up the next time it opens, until the
+   real farm is built: see farmPicture.ts and opening.js. */
+const PICTURE_DOTS = 2e6;
+let shot = 0,
+  shotNight = null;
+function portrait() {
+  if (!farm.front || resting || home || ED.on || first || LS.old || LS.chat || document.hidden)
+    return;
+  if (Math.abs(night - nT) > 0.01 || (shotNight == nT && Date.now() - shot < 6e5)) return;
+  const at = window.frameElement.getBoundingClientRect(),
+    k = Math.min(1, Math.sqrt(PICTURE_DOTS / (cv.width * cv.height)));
+  if (at.width < 500 || at.height < 300) return;
+  shot = Date.now();
+  shotNight = nT;
+  const was = [zoom, yaw, sx, sy],
+    mid = tg.clone(),
+    seen = A.filter((a) => a.r.visible),
+    show = () => {
+      camera();
+      ren.shadowMap.needsUpdate = true;
+      ren.render(sc, cam);
+    };
+  zoom = wide();
+  yaw = PI / 4;
+  sx = 0;
+  sy = 0.052;
+  tg.copy(MID);
+  seen.forEach((a) => (a.r.visible = false));
+  show();
+  const c = new OffscreenCanvas(Math.round(cv.width * k), Math.round(cv.height * k));
+  c.getContext("2d").drawImage(cv, 0, 0, c.width, c.height);
+  [zoom, yaw, sx, sy] = was;
+  tg.copy(mid);
+  seen.forEach((a) => (a.r.visible = true));
+  show();
+  c.convertToBlob({ type: "image/webp", quality: 0.82 }).then((b) => {
+    const r = new FileReader();
+    r.onload = () => {
+      if (!moving && shotNight == nT)
+        keep.set("picture", { src: r.result, x: at.x, y: at.y, w: at.width, h: at.height });
+    };
+    r.readAsDataURL(b);
+  });
+}
+setInterval(() => requestIdleCallback(portrait), 5000);
 /* live from T3 */
 const PER = 5;
 let LS = { machines: [], projects: [], agents: [] },
@@ -7967,6 +7964,7 @@ let moving = false;
 function rebuild() {
   if (moving) return;
   moving = true;
+  keep.drop("picture");
   document.body.classList.add("off");
   sessionStorage.setItem(
     "cowcatbird:view",
@@ -7995,6 +7993,11 @@ $("po").onclick = () => farm.popOut();
 /* what stands here is kept for the next time, once every computer had a moment to connect */
 let heard = 0,
   kept = Date.now();
+function remember() {
+  if (LS.old || !whole0(LS)) return;
+  kept = Date.now();
+  keep.set("last", { machines: LS.machines, projects: LS.projects, homes: LS.homes });
+}
 onNews = (d) => {
   setup(d.setup);
   if (LS.old) {
@@ -8007,10 +8010,10 @@ onNews = (d) => {
   if (changed(d)) due ||= setTimeout(rebuild, 1200);
   else due = clearTimeout(due) || 0;
   apply(d);
-  if (d.old || !whole0(d) || Date.now() - kept < 10000) return;
-  kept = Date.now();
-  keep.set("last", { machines: d.machines, projects: d.projects, homes: d.homes });
+  if (Date.now() - kept >= 10000) remember();
 };
+/* also when nothing new comes in */
+setTimeout(remember, 10000);
 /* the graphics card gets its programs ready on the side while the animals take their places */
 ren.compile(sc, cam);
 onNews(news0);

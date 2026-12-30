@@ -269,6 +269,7 @@ function FarmFrame({
         void navigate({ to: "/settings/connections" });
       },
       ...(detached ? {} : { popOut: () => openFarmWindow(m) }),
+      front: beside === false,
     };
     host.current?.use(bridge);
   });
@@ -283,7 +284,7 @@ function FarmFrame({
       />
       <div
         ref={slot}
-        className="min-h-0 w-full flex-1"
+        className="relative min-h-0 w-full flex-1"
         // The pop-out can draw before its copy of the app's styles has loaded.
         style={detached ? { flex: 1, minHeight: 0, width: "100%" } : undefined}
       />
