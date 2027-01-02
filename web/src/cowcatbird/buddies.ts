@@ -2,9 +2,9 @@ import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { create } from "zustand";
-import { createJSONStorage, persist } from "zustand/middleware";
+import { persist } from "zustand/middleware";
 
-import { createMemoryStorage, resolveStorage } from "../lib/storage";
+import { onThisComputer } from "./savedState";
 
 /**
  * A buddy chat is T3's side chat under this name. The name is stored with the chat, so every
@@ -63,13 +63,7 @@ const isBuddy = (value: unknown): value is Buddy => {
 export const useBuddyStore = create<{ readonly byThread: Buddies }>()(
   persist(() => ({ byThread: {} as Buddies }), {
     name: "cowcatbird:buddies",
-    storage: createJSONStorage(() => {
-      try {
-        return resolveStorage(typeof window !== "undefined" ? window.localStorage : undefined);
-      } catch {
-        return createMemoryStorage();
-      }
-    }),
+    storage: onThisComputer(),
     merge: (saved, current) => {
       const byThread = (saved as { byThread?: unknown } | null)?.byThread;
       if (typeof byThread !== "object" || byThread === null) return current;

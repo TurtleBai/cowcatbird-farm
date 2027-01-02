@@ -1,17 +1,18 @@
 diff --git a/apps/web/src/components/ChatView.tsx b/apps/web/src/components/ChatView.tsx
-index c2dc3f3c..faa294c2 100644
+index c2dc3f3c..c9fd7a4f 100644
 --- a/apps/web/src/components/ChatView.tsx
 +++ b/apps/web/src/components/ChatView.tsx
-@@ -46,6 +46,8 @@ import { useRightPanelActions } from "./chat/useRightPanelActions";
+@@ -46,6 +46,9 @@ import { useRightPanelActions } from "./chat/useRightPanelActions";
  import { type TerminalLaunchContext, useChatTerminalActions } from "./chat/useChatTerminalActions";
  import { useComposerSend } from "./chat/useComposerSend";
  import { useComposerResume } from "./chat/useComposerResume";
 +import { BUDDY_TITLE } from "../cowcatbird/buddies";
 +import { BuddyButton, BuddyPane, openBuddy } from "../cowcatbird/BuddyChat";
++import { WallButton } from "../cowcatbird/PictureWall";
  import { ThreadFind, ThreadFindCanvas } from "./chat/ThreadFindProvider";
  import { closeThreadFindIn, openThreadFind, useThreadFindOpen } from "./chat/threadFindStore";
  import { THREAD_FIND_BAR_RESERVED_HEIGHT } from "./chat/ThreadFindBar";
-@@ -3527,6 +3529,18 @@ export default function ChatView(props: ChatViewProps) {
+@@ -3527,6 +3530,18 @@ export default function ChatView(props: ChatViewProps) {
        if (activeThread) setThreadError(activeThread.id, message);
      },
    });
@@ -30,27 +31,32 @@ index c2dc3f3c..faa294c2 100644
    // An embedded thread's commands run in its host's terminal, which is the host's checkout.
    const runsOutsideHostCheckout =
      embedded && (activeThread?.worktreePath ?? null) !== panelHostWorktreePath;
-@@ -4259,6 +4273,19 @@ export default function ChatView(props: ChatViewProps) {
+@@ -4259,6 +4274,24 @@ export default function ChatView(props: ChatViewProps) {
                  ? { onOpenProjectSettings: handleOpenDraftProjectSettingsStable }
                  : {})}
                {...(threadFindEnabled ? { onFindInThread: openThreadFindStable } : {})}
 +              buddyButton={
-+                sideChatsOffered && activeThreadRef ? (
-+                  <BuddyButton
-+                    mainRef={activeThreadRef}
-+                    disabledReason={
-+                      isServerThread
-+                        ? sideChatDisabledReason
-+                        : gt`The buddy chat starts after the first message.`
-+                    }
-+                    onStart={startBuddyStable}
-+                  />
++                activeThreadRef ? (
++                  <>
++                    <WallButton threadRef={activeThreadRef} />
++                    {sideChatsOffered ? (
++                      <BuddyButton
++                        mainRef={activeThreadRef}
++                        disabledReason={
++                          isServerThread
++                            ? sideChatDisabledReason
++                            : gt`The buddy chat starts after the first message.`
++                        }
++                        onStart={startBuddyStable}
++                      />
++                    ) : null}
++                  </>
 +                ) : null
 +              }
              />
            </header>
          )}
-@@ -4906,6 +4933,13 @@ export default function ChatView(props: ChatViewProps) {
+@@ -4906,6 +4939,13 @@ export default function ChatView(props: ChatViewProps) {
                </>
              )}
            </ThreadFindCanvas>
@@ -64,102 +70,112 @@ index c2dc3f3c..faa294c2 100644
          </div>
  
          {embedded ? null : (
-@@ -4993,6 +5027,11 @@ export default function ChatView(props: ChatViewProps) {
+@@ -4993,6 +5033,11 @@ export default function ChatView(props: ChatViewProps) {
            onAddPullRequest={addPullRequestSurfaceStable}
            onAddPullRequests={addPullRequestsSurfaceStable}
            onAddDevice={addDeviceSurfaceStable}
-+          onAddFarm={
++          onAddOurTab={
 +            activeThreadRef
-+              ? () => useRightPanelStore.getState().open(activeThreadRef, "farm")
++              ? (tab) => useRightPanelStore.getState().open(activeThreadRef, tab)
 +              : undefined
 +          }
            onAddSubagents={isServerThread ? addSubagentsSurfaceStable : undefined}
            onAddSideChat={sideChatsOffered ? openSideChatStable : undefined}
            browserAvailable={canOperatePreview && browserAvailable}
 diff --git a/apps/web/src/components/RightPanelTabs.tsx b/apps/web/src/components/RightPanelTabs.tsx
-index 0933370c..92edd33f 100644
+index 0933370c..132d9cf9 100644
 --- a/apps/web/src/components/RightPanelTabs.tsx
 +++ b/apps/web/src/components/RightPanelTabs.tsx
-@@ -76,6 +76,7 @@ import type { DesktopPreviewOverlay } from "~/previewStateStore";
+@@ -76,6 +76,13 @@ import type { DesktopPreviewOverlay } from "~/previewStateStore";
  import { linkedThreadTitle } from "~/linkedThreadSurface";
  import { isPreviewFileSurface, type RightPanelSurface } from "~/rightPanelStore";
  import { cn } from "~/lib/utils";
-+import { farmLauncher, FarmTabIcon } from "~/cowcatbird/farmLauncher";
++import {
++  FarmTabIcon,
++  OUR_TAB_NAMES,
++  type OurTab,
++  ourLaunchers,
++  WallTabIcon,
++} from "~/cowcatbird/ourTabs";
  import { issueStatePresentation } from "~/components/issue/issuePresentation";
  import { issueEnvironment } from "~/state/issues";
  import {
-@@ -179,6 +180,7 @@ export interface RightPanelTabsProps {
+@@ -179,6 +186,7 @@ export interface RightPanelTabsProps {
    onAddPullRequest: () => void;
    onAddPullRequests: () => void;
    onAddDevice: () => void;
-+  onAddFarm?: (() => void) | undefined;
++  onAddOurTab?: ((tab: OurTab) => void) | undefined;
    /** Absent where subagents are not offered (e.g. non-thread pages). */
    onAddSubagents?: (() => void) | undefined;
    /** Absent where side chats are not offered. */
-@@ -374,6 +376,7 @@ function RightPanelEmptyState(props: {
+@@ -374,6 +382,7 @@ function RightPanelEmptyState(props: {
    onAddPullRequest: () => void;
    onAddPullRequests: () => void;
    onAddDevice: () => void;
-+  onAddFarm?: (() => void) | undefined;
++  onAddOurTab?: ((tab: OurTab) => void) | undefined;
    /** Absent where subagents are not offered. */
    onAddSubagents?: (() => void) | undefined;
    /** Absent where side chats are not offered. */
-@@ -453,6 +456,7 @@ function RightPanelEmptyState(props: {
+@@ -453,6 +462,7 @@ function RightPanelEmptyState(props: {
        disabledReason: messages(SURFACE_UNAVAILABLE_HINTS.device),
        onClick: props.onAddDevice,
      },
-+    ...farmLauncher(props.onAddFarm),
++    ...ourLaunchers(props.onAddOurTab),
      ...(props.onAddSubagents
        ? [
            {
-@@ -678,6 +682,8 @@ function surfaceTitle(
+@@ -678,6 +688,9 @@ function surfaceTitle(
        return `#${surface.number}`;
      case "pull-requests":
        return resolve(msg("Linked items"));
 +    case "farm":
-+      return resolve(msg("Cowcatbird"));
++    case "wall":
++      return resolve(OUR_TAB_NAMES[surface.kind]);
      case "subagents":
        return resolve(msg("Subagents"));
      case "issue":
-@@ -797,6 +803,8 @@ function SurfaceIcon({
+@@ -797,6 +810,10 @@ function SurfaceIcon({
            ) : null}
          </>
        );
 +    case "farm":
 +      return <FarmTabIcon />;
++    case "wall":
++      return <WallTabIcon />;
      case "issue":
        return <IssueSurfaceIcon surface={surface} environmentId={environmentId} />;
      case "thread":
-@@ -1426,6 +1434,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
+@@ -1426,6 +1443,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
        disabledReason: messages(SURFACE_DISABLED_REASONS.device),
        onClick: props.onAddDevice,
      },
-+    ...farmLauncher(props.onAddFarm),
++    ...ourLaunchers(props.onAddOurTab),
      ...(props.onAddSubagents
        ? [
            {
-@@ -1996,6 +2005,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
+@@ -1996,6 +2014,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
              onAddPullRequest={props.onAddPullRequest}
              onAddPullRequests={props.onAddPullRequests}
              onAddDevice={props.onAddDevice}
-+            onAddFarm={props.onAddFarm}
++            onAddOurTab={props.onAddOurTab}
              onAddSubagents={props.onAddSubagents}
              onAddSideChat={props.onAddSideChat}
              browserAvailable={props.browserAvailable}
 diff --git a/apps/web/src/components/chat/ChatComposer.tsx b/apps/web/src/components/chat/ChatComposer.tsx
-index 4f2ecd00..c77ccc96 100644
+index 4f2ecd00..e7a9ac76 100644
 --- a/apps/web/src/components/chat/ChatComposer.tsx
 +++ b/apps/web/src/components/chat/ChatComposer.tsx
-@@ -296,6 +296,8 @@ import { ComposerFooterPrimaryActions } from "./ComposerFooterControls";
+@@ -296,6 +296,9 @@ import { ComposerFooterPrimaryActions } from "./ComposerFooterControls";
  import { FileLinkOpenerContext } from "../files/fileLinkOpener";
  import { openFileLinkFromChat } from "../files/FilePreviewDialog";
  import { ComposerPendingUserInputPanel } from "./ComposerPendingUserInputPanel";
++import { OwnButtons } from "~/cowcatbird/OwnButtonRow";
 +import { PickFromReply, type PickActions } from "~/cowcatbird/PicturePick";
 +import { withPick } from "~/cowcatbird/pictures";
  import { resolveComposerMenuActiveItemId } from "./composerMenuHighlight";
  import { buildPullRequestReferenceContext } from "../pullRequest/pullRequestDetail.logic";
  import { getComposerPromptInjectionState, getComposerReasoningStep } from "./composerProviderState";
-@@ -3960,6 +3962,42 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+@@ -3960,6 +3963,42 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
      });
    };
  
@@ -202,7 +218,7 @@ index 4f2ecd00..c77ccc96 100644
    const onComposerCommandKeyStable = useStableCallback(onComposerCommandKey);
    const isPathQueryActiveStable = useStableCallback(
      () => resolveActiveComposerTrigger().trigger?.kind === "path",
-@@ -5155,11 +5193,18 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+@@ -5155,11 +5194,18 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                        onToggleOption={onSelectActivePendingUserInputOption}
                        onAdvance={onAdvanceActivePendingUserInput}
                        onDismiss={onDismissActivePendingUserInput}
@@ -221,6 +237,27 @@ index 4f2ecd00..c77ccc96 100644
            ) : null}
          </ComposerBanner.Column>
          <ComposerStashBadge
+@@ -5182,6 +5228,20 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+           ref={composerMainSurfaceRef}
+           data-inline-resting-controls="true"
+         >
++          {routeKind === "server" &&
++          activeThread &&
++          canOperateThread &&
++          !isComposerCollapsedMobile &&
++          activePendingProgress === null &&
++          phase !== "running" &&
++          phase !== "connecting" ? (
++            <OwnButtons
++              environmentId={activeThread.environmentId}
++              projectId={activeThread.projectId}
++              disabled={isSendBusy || sendDisabledReason !== null}
++              onSend={sendPicked}
++            />
++          ) : null}
+           <div
+             ref={composerSurfaceRef}
+             data-chat-composer-surface="true"
 diff --git a/apps/web/src/components/chat/ChatHeader.tsx b/apps/web/src/components/chat/ChatHeader.tsx
 index 5bbb6fe4..f37c9b18 100644
 --- a/apps/web/src/components/chat/ChatHeader.tsx
@@ -509,23 +546,26 @@ index 2f664b8d..b60299a1 100644
          </ComposerBanner.Scroll>
        </CollapsiblePanel>
 diff --git a/apps/web/src/components/chat/RightPanelSurfaceContent.tsx b/apps/web/src/components/chat/RightPanelSurfaceContent.tsx
-index 5579c782..82020c28 100644
+index 5579c782..98a1ca02 100644
 --- a/apps/web/src/components/chat/RightPanelSurfaceContent.tsx
 +++ b/apps/web/src/components/chat/RightPanelSurfaceContent.tsx
-@@ -20,6 +20,7 @@ import type { ShortcutMatchContext } from "../../keybindings";
+@@ -20,6 +20,8 @@ import type { ShortcutMatchContext } from "../../keybindings";
  import { trackRequiredChunkLoad } from "../../lib/chunkReloadGuard";
  import { lazyPanel } from "../../lib/lazyPanel";
  import type { SideChatParentPanel } from "../../lib/sideChatPane";
 +import { FarmPanel } from "~/cowcatbird/FarmPage";
++import { PictureWall } from "~/cowcatbird/PictureWall";
  import {
    type FileTabMode,
    type RightPanelSurface,
-@@ -407,6 +408,8 @@ function SelectedSurface(props: RightPanelSurfaceContentProps) {
+@@ -407,6 +409,10 @@ function SelectedSurface(props: RightPanelSurfaceContentProps) {
            <ThreadPullRequestsPanel threadRef={threadRef} />
          </Suspense>
        );
 +    case "farm":
 +      return <FarmPanel threadRef={threadRef} />;
++    case "wall":
++      return <PictureWall threadRef={threadRef} projectId={props.files.projectId} />;
      case "subagents":
        return <ThreadSubagentsPanel key={scopedThreadKey(threadRef)} threadRef={threadRef} />;
      case "thread":
@@ -738,19 +778,20 @@ index 8999090d..c29da8d3 100644
  
  function SidebarUtilityItem({
 diff --git a/apps/web/src/lib/copyThreadReference.ts b/apps/web/src/lib/copyThreadReference.ts
-index b3f6267a..f558b4ea 100644
+index b3f6267a..ac76b77a 100644
 --- a/apps/web/src/lib/copyThreadReference.ts
 +++ b/apps/web/src/lib/copyThreadReference.ts
-@@ -326,6 +326,7 @@ export function resolveActiveReferenceCopyTarget(
+@@ -326,6 +326,8 @@ export function resolveActiveReferenceCopyTarget(
        case "device":
        case "terminal":
        case "workflow-run":
 +      case "farm":
++      case "wall":
          break;
      }
    }
 diff --git a/apps/web/src/rightPanelStore.ts b/apps/web/src/rightPanelStore.ts
-index 81e5477c..d84885bc 100644
+index 81e5477c..1e53107a 100644
 --- a/apps/web/src/rightPanelStore.ts
 +++ b/apps/web/src/rightPanelStore.ts
 @@ -8,6 +8,8 @@ import type { ScopedThreadRef } from "@t3tools/contracts/environment";
@@ -758,36 +799,40 @@ index 81e5477c..d84885bc 100644
  import { persist } from "zustand/middleware";
  
 +import { showIfBuddy } from "./cowcatbird/buddies";
-+import { withoutFarm } from "./cowcatbird/withoutFarm";
++import { withoutOurTabs } from "./cowcatbird/withoutOurTabs";
  import { useClosedViewStore } from "./closedViewStore";
  import { createTabMergedStorage } from "./lib/storage";
  import type { LinkedThreadTarget } from "@t3tools/client-runtime/linked-thread";
-@@ -34,6 +36,7 @@ const RIGHT_PANEL_KINDS = [
+@@ -34,6 +36,8 @@ const RIGHT_PANEL_KINDS = [
    "thread",
    "linked-thread",
    "workflow-run",
 +  "farm",
++  "wall",
  ] as const;
  export type RightPanelKind = (typeof RIGHT_PANEL_KINDS)[number];
  
-@@ -94,6 +97,7 @@ export type RightPanelSurface =
+@@ -94,6 +98,8 @@ export type RightPanelSurface =
      }
    | { id: "pull-requests"; kind: "pull-requests" }
    | { id: "subagents"; kind: "subagents" }
 +  | { id: "farm"; kind: "farm" }
++  | { id: "wall"; kind: "wall" }
    /**
     * An issue opened in the issues list's shared panel, or beside a thread. Like `pull-request`,
     * the reference lives in the id so several issues can stay open as peer tabs.
-@@ -364,6 +368,8 @@ const singletonSurface = (
+@@ -364,6 +370,10 @@ const singletonSurface = (
        return { id: "subagents", kind };
      case "device":
        return { id: "device", kind };
 +    case "farm":
 +      return { id: "farm", kind };
++    case "wall":
++      return { id: "wall", kind };
    }
  };
  
-@@ -1208,14 +1214,17 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
+@@ -1208,14 +1218,17 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
              );
            }),
          ),
@@ -807,12 +852,12 @@ index 81e5477c..d84885bc 100644
        openLinkedThread: (ref, target) =>
          set((state) =>
            userAction(state, scopedThreadKey(ref), (current) => {
-@@ -1831,7 +1840,7 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
+@@ -1831,7 +1844,7 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
        storage: rightPanelStorage,
        partialize: (state) => ({
          byThreadKey: Object.fromEntries(
 -          Object.entries(state.byThreadKey).flatMap(([threadKey, threadState]) =>
-+          Object.entries(withoutFarm(state.byThreadKey)).flatMap(([threadKey, threadState]) =>
++          Object.entries(withoutOurTabs(state.byThreadKey)).flatMap(([threadKey, threadState]) =>
              isPullRequestsPanelKey(threadKey)
                ? []
                : [

@@ -21,8 +21,8 @@ interface OptionLike {
 
 /** More than this is a contact sheet, not a choice. */
 const MOST = 12;
-const CODE = /(`{3,}|~{3,})[\s\S]*?(?:\1|$)|`[^`\n]*`/g;
-const IMAGE =
+export const CODE = /(`{3,}|~{3,})[\s\S]*?(?:\1|$)|`[^`\n]*`/g;
+export const IMAGE =
   /!\[((?:\\.|[^\]\\])*)\]\(\s*(?:<([^>\n]*)>|((?:[^()\n]|\([^()\n]*\))*?))(?:\s+"[^"\n]*")?\s*\)/g;
 
 /** The different pictures in a piece of Markdown, in order. Sounds and videos are left out. */
