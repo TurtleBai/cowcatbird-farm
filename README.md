@@ -30,10 +30,11 @@ There are eight animals: cow, cat, bird, dog, bunny, frog, penguin and fox.
 
 ## What it adds to your chats
 
-- **Buddy chat** is a second full chat beside the main one. The Buddy button opens it, and closing it only hides it. It starts out knowing the main chat.
+- **Buddy chat** is a second chat beside the main one. It is a normal chat with its own place in your chat list, and it starts out knowing everything the main chat finished so far. The Buddy button shows and hides it, and the pencil starts another one.
 - **Pick by picture**: when a reply shows 2 to 12 pictures, click the ones you want, draw on them or add a note, and send.
 - **Your own buttons** sit above the message box while the chat is idle. One click sends the message. The pencil changes them, adds more, or keeps one to a single project.
-- **Pictures and videos** is a side panel with everything the agents of a project showed you, grouped by chat. Search it, heart or cross things out, leave a note on a moment in a video, and "Tell this chat" puts all of that in the message box.
+- **Pictures and videos** is a side panel with everything the agents of a project showed you, grouped by chat. Search it, see only what is new, compare a few side by side, heart or cross things out, leave a note on a moment in a video, and "Tell this chat" puts all of that in the message box.
+- **Quiet questions**: when an app or T3 Code asks you something, it waits in a small card in the top right corner instead of covering the whole screen.
 
 Hearts, notes and buttons stay on the computer you made them on.
 

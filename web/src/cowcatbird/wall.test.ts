@@ -3,6 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { clock, filtersFor, hangUp, look, mediaIn, nameFor, type WallChat } from "./wall";
 import { countNews, newsIn, readMarks, tasteMessage, type WallMark } from "./wallMarks";
+import { visited } from "./wallView";
 
 const thread = (id: string) => ThreadId.make(id);
 const read = (text: string, id = "a", at = 1) =>
@@ -12,7 +13,7 @@ const chat = (id: string, text: string, at: number, title = id): WallChat => ({
   title,
   items: read(text, id, at),
 });
-const none = new Set<string>();
+const none = { liked: new Set<string>(), since: 99 };
 
 describe("mediaIn", () => {
   it("finds pictures, videos and sounds, with what was written under them", () => {
@@ -67,7 +68,14 @@ describe("look", () => {
     expect(ids(look(wall, "thumbnails", "", none))).toEqual(["thumb-1.png"]);
     expect(ids(look(wall, "video", "", none))).toEqual(["cut.mp4"]);
     expect(ids(look(wall, "all", "round RED", none))).toEqual(["thumb-1.png"]);
-    expect(ids(look(wall, "liked", "", new Set(["C:/work/frame.png"])))).toEqual(["frame.png"]);
+    expect(
+      ids(look(wall, "liked", "", { ...none, liked: new Set(["C:/work/frame.png"]) })),
+    ).toEqual(["frame.png"]);
+  });
+
+  it("finds what is new", () => {
+    expect(ids(look(wall, "new", "", { ...none, since: 1 }))).toEqual(["frame.png"]);
+    expect(filtersFor(wall, { ...none, since: 1 })).toContain("new");
   });
 
   it("only offers chips that change something", () => {
@@ -96,7 +104,7 @@ describe("marks", () => {
     const news = newsIn(marks);
     expect(countNews(news)).toEqual({ liked: 1, crossed: 1, notes: 1 });
     expect(tasteMessage(news)).toBe(
-      "I like these, make more like them:\n- “Red” (C:/a.png)\n\nI don't like these, stay away from this:\n- C:/b.png\n\nMy notes:\n- C:/c.mp4 at 1:05: too slow",
+      "I like these, make more like them:\n- “Red” [a.png](C:/a.png)\n\nI don't like these, stay away from this:\n- [b.png](C:/b.png)\n\nMy notes:\n- [c.mp4](C:/c.mp4) at 1:05: too slow\n",
     );
   });
 
@@ -113,6 +121,15 @@ it("leaves out names only a program would give", () => {
   expect(name("exec-f11f59b6-111a-4e7e-88ab-51787a458772.png")).toBe("");
   expect(name("exec-f11f59b6-111a-4e7e-88ab-51787a458772.png", "Red")).toBe("Red");
   expect(name("thumb-12.png")).toBe("thumb-12.png");
+});
+
+it("counts what came while you were away as new, and a quick look away as nothing", () => {
+  const minute = 60_000;
+  const first = visited(undefined, 100 * minute);
+  expect(first.since).toBe(100 * minute);
+  const soon = visited(first, 110 * minute);
+  expect(soon.since).toBe(100 * minute);
+  expect(visited(soon, 200 * minute).since).toBe(110 * minute);
 });
 
 it("writes moments like a player does", () => {

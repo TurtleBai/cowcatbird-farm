@@ -3,7 +3,7 @@ import { persist } from "zustand/middleware";
 
 import { randomUUID } from "../lib/utils";
 import { onThisComputer } from "./savedState";
-import { clock, type WallItem } from "./wall";
+import { clock, fileInMessage, type WallItem } from "./wall";
 
 export interface WallNote {
   readonly id: string;
@@ -87,6 +87,23 @@ function change(project: string, item: WallItem, next: (mark: WallMark) => Parti
 export const judge = (project: string, item: WallItem, verdict: "liked" | "crossed") =>
   change(project, item, (mark) => ({ verdict: mark.verdict === verdict ? null : verdict }));
 
+/** Hearts or crosses out several at once. They end up that way, also the ones that already were. */
+export const judgeAll = (
+  project: string,
+  items: ReadonlyArray<WallItem>,
+  verdict: "liked" | "crossed",
+) => items.forEach((item) => change(project, item, () => ({ verdict })));
+
+/** Hearts one and crosses out the rest. */
+export function keepOne(project: string, kept: WallItem, all: ReadonlyArray<WallItem>) {
+  judgeAll(
+    project,
+    all.filter((item) => item !== kept),
+    "crossed",
+  );
+  judgeAll(project, [kept], "liked");
+}
+
 export const addNote = (project: string, item: WallItem, text: string, at: number | null) =>
   change(project, item, (mark) => ({
     notes: [...mark.notes, { id: randomUUID(), text: text.trim(), at }].toSorted(
@@ -123,23 +140,29 @@ export function countNews(news: Marks) {
 
 /** The message that tells a chat what you think. Paths let it find the files. */
 export function tasteMessage(news: Marks): string {
-  const named = (id: string, { caption }: WallMark) => (caption ? `“${caption}” (${id})` : id);
+  const named = (id: string, { caption }: WallMark) =>
+    caption ? `“${caption}” ${fileInMessage(id)}` : fileInMessage(id);
   const entries = Object.entries(news);
   const list = (title: string, lines: ReadonlyArray<string>) =>
     lines.length === 0 ? [] : [[title, ...lines.map((line) => `- ${line}`)].join("\n")];
   const judged = (verdict: WallMark["verdict"]) =>
     entries.filter(([, mark]) => mark.verdict === verdict).map(([id, mark]) => named(id, mark));
-  return [
-    ...list("I like these, make more like them:", judged("liked")),
-    ...list("I don't like these, stay away from this:", judged("crossed")),
-    ...list(
-      "My notes:",
-      entries.flatMap(([id, mark]) =>
-        mark.notes.map(
-          (note) =>
-            `${named(id, mark)}${note.at === null ? "" : ` at ${clock(note.at)}`}: ${note.text}`,
+  return (
+    [
+      ...list("I like these, make more like them:", judged("liked")),
+      ...list("I don't like these, stay away from this:", judged("crossed")),
+      ...list(
+        "My notes:",
+        entries.flatMap(([id, mark]) =>
+          mark.notes.map(
+            (note) =>
+              `${named(id, mark)}${note.at === null ? "" : ` at ${clock(note.at)}`}: ${note.text}`,
+          ),
         ),
       ),
-    ),
-  ].join("\n\n");
+    ]
+      .join("\n\n")
+      // The message box only turns a file into a chip when something follows it.
+      .concat("\n")
+  );
 }

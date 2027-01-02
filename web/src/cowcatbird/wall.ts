@@ -1,5 +1,6 @@
 import { classifyMarkdownImageSource } from "@t3tools/client-runtime/markdown-images";
 import type { ThreadId } from "@t3tools/contracts/baseSchemas";
+import { serializeComposerFileLink } from "@t3tools/shared/composerTrigger";
 import { mediaKindFromPath } from "@t3tools/shared/mediaPreview";
 
 import { CODE, IMAGE } from "./pictures";
@@ -23,7 +24,7 @@ export interface WallChat {
   readonly items: ReadonlyArray<WallItem>;
 }
 
-export type WallFilter = "all" | "thumbnails" | "image" | "video" | "audio" | "liked";
+export type WallFilter = "all" | "new" | "thumbnails" | "image" | "video" | "audio" | "liked";
 
 const LINK = /(?<!!)\[((?:\\.|[^\]\\])*)\]\(\s*(?:<([^>\n]*)>|((?:[^()\n]|\([^()\n]*\))*?))\s*\)/g;
 
@@ -120,19 +121,26 @@ export const nameFor = (item: Pick<WallItem, "caption" | "name">): string =>
 const isThumbnail = (item: WallItem, title: string) =>
   item.kind === "image" && /thumb/i.test(`${item.id} ${item.caption} ${title}`);
 
+/** What the chips need to know that is not on the wall itself. */
+interface Marked {
+  readonly liked: ReadonlySet<string>;
+  /** What was shown after this moment is new. */
+  readonly since: number;
+}
+
 /** The chips worth showing: one that would show nothing, or everything, is left out. */
 export function filtersFor(
   wall: ReadonlyArray<WallChat>,
-  liked: ReadonlySet<string>,
+  marked: Marked,
 ): ReadonlyArray<WallFilter> {
   const count = (filter: WallFilter) =>
-    look(wall, filter, "", liked).reduce((sum, chat) => sum + chat.items.length, 0);
+    look(wall, filter, "", marked).reduce((sum, chat) => sum + chat.items.length, 0);
   const all = count("all");
   return [
     "all",
-    ...(["thumbnails", "image", "video", "audio", "liked"] as const).filter((filter) => {
+    ...(["new", "thumbnails", "image", "video", "audio", "liked"] as const).filter((filter) => {
       const some = count(filter);
-      return some > 0 && (some < all || filter === "liked");
+      return some > 0 && (some < all || filter === "liked" || filter === "new");
     }),
   ];
 }
@@ -142,13 +150,14 @@ export function look(
   wall: ReadonlyArray<WallChat>,
   filter: WallFilter,
   search: string,
-  liked: ReadonlySet<string>,
+  { liked, since }: Marked,
 ): ReadonlyArray<WallChat> {
   const words = search.toLowerCase().split(/\s+/).filter(Boolean);
   if (filter === "all" && words.length === 0) return wall;
   return wall.flatMap((chat) => {
     const items = chat.items.filter((item) => {
       if (filter === "thumbnails" && !isThumbnail(item, chat.title)) return false;
+      if (filter === "new" && item.at <= since) return false;
       if (filter === "liked" && !liked.has(item.id)) return false;
       if (
         (filter === "image" || filter === "video" || filter === "audio") &&
@@ -162,6 +171,15 @@ export function look(
     return items.length === 0 ? [] : [{ ...chat, items }];
   });
 }
+
+/** How a message names a file: the message box shows it as a small file chip. */
+export const fileInMessage = (id: string) =>
+  /^(?:https?:)?\/\//i.test(id) ? id : serializeComposerFileLink(id);
+
+export const filesInMessage = (items: ReadonlyArray<WallItem>): string =>
+  items.length === 1
+    ? `${fileInMessage(items[0]!.id)} `
+    : `${items.map((item) => `- ${item.caption ? `${item.caption}: ` : ""}${fileInMessage(item.id)}`).join("\n")}\n`;
 
 /** `1:05` */
 export function clock(seconds: number): string {

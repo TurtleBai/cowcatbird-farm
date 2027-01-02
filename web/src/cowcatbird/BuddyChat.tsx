@@ -1,5 +1,7 @@
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import { useNavigate } from "@tanstack/react-router";
 import { msg, useMessages } from "gt-react";
 import { Columns2Icon } from "lucide-react";
 import { useLayoutEffect, useState, type CSSProperties } from "react";
@@ -15,8 +17,9 @@ import type { SideChatParentPanel } from "../lib/sideChatPane";
 import { cn } from "../lib/utils";
 import { requestWorkspaceFocus, workspaceAreaProps } from "../lib/workspaceFocus";
 import { useRightPanelStore } from "../rightPanelStore";
-import { useQuietThreadShell, useSideChats } from "../state/entities";
-import { findBuddy, hideBuddy, showBuddy, useBuddyStore } from "./buddies";
+import { useForks, useQuietThreadShell, useSideChats } from "../state/entities";
+import { buildThreadRouteParams } from "../threadRoutes";
+import { findBuddy, hasBuddyTitle, hideBuddy, showBuddy, useBuddyStore } from "./buddies";
 
 const MIN_WIDTH = 360;
 
@@ -25,8 +28,30 @@ export function useBuddy(mainRef: ScopedThreadRef | null) {
   const saved = useBuddyStore((state) =>
     mainRef === null ? undefined : state.byThread[scopedThreadKey(mainRef)],
   );
-  const chat = findBuddy(useSideChats(mainRef), saved?.id ?? null);
-  return { chat, open: chat !== null && saved?.open === true };
+  const remembered = saved?.id ?? null;
+  const chats = [...useForks(mainRef), ...useSideChats(mainRef)];
+  // One that was settled long ago is not in the list, but it can still be opened.
+  const id =
+    findBuddy(chats, remembered)?.id ?? (remembered === null ? null : ThreadId.make(remembered));
+  return { id, open: id !== null && saved?.open === true };
+}
+
+/** The main chat of a buddy that is open by itself. */
+function useMainOf(ref: ScopedThreadRef): ScopedThreadRef | null {
+  const chat = useQuietThreadShell(ref);
+  const parentId = chat?.lineage.parentThreadId ?? null;
+  const main = useQuietThreadShell(
+    parentId === null ? null : scopeThreadRef(ref.environmentId, parentId),
+  );
+  const isBuddy = useBuddyStore(
+    (state) =>
+      main !== null &&
+      chat !== null &&
+      (hasBuddyTitle(chat.title) ||
+        state.byThread[scopedThreadKey(scopeThreadRef(ref.environmentId, main.id))]?.id ===
+          chat.id),
+  );
+  return isBuddy && main !== null ? scopeThreadRef(ref.environmentId, main.id) : null;
 }
 
 /** Shows a buddy beside its main chat, ready to type in. */
@@ -50,19 +75,22 @@ export function BuddyButton(props: {
 }) {
   const { mainRef, disabledReason } = props;
   const m = useMessages();
-  const { chat, open } = useBuddy(mainRef);
-  const shell = useQuietThreadShell(
-    chat === null ? null : scopeThreadRef(mainRef.environmentId, chat.id),
-  );
+  const navigate = useNavigate();
+  const { id, open } = useBuddy(mainRef);
+  const mainOfThis = useMainOf(mainRef);
+  const shell = useQuietThreadShell(id === null ? null : scopeThreadRef(mainRef.environmentId, id));
   const status = shell === null || open ? null : resolveThreadStatusPill({ thread: shell });
-  const blocked = chat === null && disabledReason !== null;
-  const label = open
-    ? m(msg("Hide the buddy chat. It stays saved."))
-    : chat !== null
-      ? status === null
-        ? m(msg("Open the buddy chat"))
-        : m(msg`Open the buddy chat (${{ status: m(status.label) }})`)
-      : (disabledReason ?? m(msg("Start a second chat beside this one")));
+  const blocked = mainOfThis === null && id === null && disabledReason !== null;
+  const label =
+    mainOfThis !== null
+      ? m(msg("Show this chat next to its main chat"))
+      : open
+        ? m(msg("Hide the buddy chat. It stays saved."))
+        : id !== null
+          ? status === null
+            ? m(msg("Open the buddy chat"))
+            : m(msg`Open the buddy chat (${{ status: m(status.label) }})`)
+          : (disabledReason ?? m(msg("Start a second chat beside this one")));
   return (
     <SharedTooltipTrigger
       render={<span className="flex shrink-0 [-webkit-app-region:no-drag]" />}
@@ -78,8 +106,14 @@ export function BuddyButton(props: {
         variant="ghost"
         size="sm"
         onPressedChange={() => {
-          if (open) hideBuddy(mainRef);
-          else if (chat !== null) openBuddy(mainRef, chat.id);
+          if (mainOfThis !== null) {
+            openBuddy(mainOfThis, mainRef.threadId);
+            void navigate({
+              to: "/$environmentId/$threadId",
+              params: buildThreadRouteParams(mainOfThis),
+            });
+          } else if (open) hideBuddy(mainRef);
+          else if (id !== null) openBuddy(mainRef, id);
           else props.onStart();
         }}
       >
@@ -113,7 +147,7 @@ export function BuddyPane(props: {
 }) {
   const { mainRef } = props;
   const m = useMessages();
-  const { chat, open } = useBuddy(mainRef);
+  const { id, open } = useBuddy(mainRef);
   const [pane, setPane] = useState<HTMLDivElement | null>(null);
   const [room, setRoom] = useState(0);
   const covers = room > 0 && room < MIN_WIDTH * 2;
@@ -139,7 +173,7 @@ export function BuddyPane(props: {
     main.toggleAttribute("inert", true);
     return () => main.removeAttribute("inert");
   }, [pane, covers]);
-  if (chat === null || !open) return null;
+  if (id === null || !open) return null;
   return (
     <div
       ref={setPane}
@@ -157,9 +191,9 @@ export function BuddyPane(props: {
         <RightPanelResizeHandle handlers={handlers} label={m(msg("Resize the buddy chat"))} />
       )}
       <SideThreadPane
-        key={chat.id}
+        key={id}
         parentRef={mainRef}
-        surface={{ id: `thread:${chat.id}`, kind: "thread", threadId: chat.id }}
+        surface={{ id: `thread:${id}`, kind: "thread", threadId: id }}
         parentPanel={props.parentPanel}
         onClose={() => hideBuddy(mainRef)}
         onStartNewBuddy={props.onStartNew}

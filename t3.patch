@@ -1,21 +1,64 @@
 diff --git a/apps/web/src/components/ChatView.tsx b/apps/web/src/components/ChatView.tsx
-index c2dc3f3c..c9fd7a4f 100644
+index c2dc3f3c..b80548ea 100644
 --- a/apps/web/src/components/ChatView.tsx
 +++ b/apps/web/src/components/ChatView.tsx
-@@ -46,6 +46,9 @@ import { useRightPanelActions } from "./chat/useRightPanelActions";
+@@ -46,6 +46,10 @@ import { useRightPanelActions } from "./chat/useRightPanelActions";
  import { type TerminalLaunchContext, useChatTerminalActions } from "./chat/useChatTerminalActions";
  import { useComposerSend } from "./chat/useComposerSend";
  import { useComposerResume } from "./chat/useComposerResume";
-+import { BUDDY_TITLE } from "../cowcatbird/buddies";
++import { buddyTitle } from "../cowcatbird/buddies";
++import { canForkFromRun } from "@t3tools/client-runtime/state/thread-workflows";
 +import { BuddyButton, BuddyPane, openBuddy } from "../cowcatbird/BuddyChat";
 +import { WallButton } from "../cowcatbird/PictureWall";
  import { ThreadFind, ThreadFindCanvas } from "./chat/ThreadFindProvider";
  import { closeThreadFindIn, openThreadFind, useThreadFindOpen } from "./chat/threadFindStore";
  import { THREAD_FIND_BAR_RESERVED_HEIGHT } from "./chat/ThreadFindBar";
-@@ -3527,6 +3530,18 @@ export default function ChatView(props: ChatViewProps) {
+@@ -366,6 +370,7 @@ import {
+   useThreadHistory,
+   useDescendantSubagentShells,
+   useSubagentChildShellsComplete,
++  useForks,
+   useQuietThreadShell,
+   useQuietThreadShellSelector,
+   useReopenedRemoteTasks,
+@@ -1135,6 +1140,8 @@ export default function ChatView(props: ChatViewProps) {
+   const runlessWorkStartedAt = serverRunState?.runlessWorkStartedAt ?? null;
+   const providerSubagentStatus = serverRunState?.providerSubagentStatus ?? null;
+   const sideThreadKind = serverThread === null ? null : sideThreadKindOf(serverThread.source);
++  // Beside another chat, everything but a side thread is that chat's buddy.
++  const isBuddyPane = embedded && serverThread !== null && sideThreadKind === null;
+   const isProviderSubagent =
+     sideThreadKind !== null && sideThreadComposer(sideThreadKind) === "read-only";
+   const supportsProviderSwitchingViaHandoff = threadSupportsProviderHandoff(serverProjection);
+@@ -3023,6 +3030,7 @@ export default function ChatView(props: ChatViewProps) {
+     // Embedded, the parent is the view around it.
+     const showsOrigin =
+       (embedded && origin.kind === "side-chat") ||
++      isBuddyPane ||
+       (parentPanel !== undefined && scopedThreadKey(parentPanel.hostRef) === scopedThreadKey(ref));
+     return {
+       kind: origin.kind,
+@@ -3046,11 +3054,13 @@ export default function ChatView(props: ChatViewProps) {
+   const openOriginStable = useStableCallback(() => originLink?.open?.());
+   // A fork names its source where it branched off, and a launch in its first message.
+   const timelineOriginLink =
+-    originLink === null || originLink.kind === "fork" || originLink.kind === "launched"
++    originLink === null ||
++    (originLink.kind === "fork" && !isBuddyPane) ||
++    originLink.kind === "launched"
+       ? null
+       : {
+           title: originLink.title,
+-          sideChat: originLink.kind === "side-chat",
++          sideChat: originLink.kind === "side-chat" || isBuddyPane,
+           ...("environmentLabel" in originLink
+             ? { environmentLabel: originLink.environmentLabel }
+             : {}),
+@@ -3527,6 +3537,23 @@ export default function ChatView(props: ChatViewProps) {
        if (activeThread) setThreadError(activeThread.id, message);
      },
    });
++  const copiesOfThis = useForks(activeThreadRef);
 +  const buddyChat = useSideChat({
 +    threadRef: sideChatsOffered && isServerThread ? activeThreadRef : null,
 +    readSettings: () => ({
@@ -25,13 +68,26 @@ index c2dc3f3c..c9fd7a4f 100644
 +    onError: (message) => {
 +      if (activeThread) setThreadError(activeThread.id, message);
 +    },
-+    named: { title: BUDDY_TITLE, show: openBuddy },
++    buddy: {
++      title: buddyTitle(activeThread?.title ?? "", copiesOfThis),
++      runId: serverProjection?.runs.findLast(canForkFromRun)?.id ?? null,
++      show: openBuddy,
++    },
 +  });
 +  const startBuddyStable = useStableCallback(() => void buddyChat.open());
    // An embedded thread's commands run in its host's terminal, which is the host's checkout.
    const runsOutsideHostCheckout =
      embedded && (activeThread?.worktreePath ?? null) !== panelHostWorktreePath;
-@@ -4259,6 +4274,24 @@ export default function ChatView(props: ChatViewProps) {
+@@ -3583,7 +3610,7 @@ export default function ChatView(props: ChatViewProps) {
+       composerDraftTarget,
+       setThreadError,
+     });
+-  const canForkInView = !embedded || sideThreadKind === "side-chat";
++  const canForkInView = !embedded || isBuddyPane || sideThreadKind === "side-chat";
+   const forkEnabled = Boolean(
+     activeThread &&
+     canRunThreadCommand &&
+@@ -4259,6 +4286,27 @@ export default function ChatView(props: ChatViewProps) {
                  ? { onOpenProjectSettings: handleOpenDraftProjectSettingsStable }
                  : {})}
                {...(threadFindEnabled ? { onFindInThread: openThreadFindStable } : {})}
@@ -44,8 +100,11 @@ index c2dc3f3c..c9fd7a4f 100644
 +                        mainRef={activeThreadRef}
 +                        disabledReason={
 +                          isServerThread
-+                            ? sideChatDisabledReason
-+                            : gt`The buddy chat starts after the first message.`
++                            ? (sideChatDisabledReason ??
++                              (serverProjection?.runs.some(canForkFromRun)
++                                ? null
++                                : gt`The buddy chat can start after the first answer.`))
++                            : gt`The buddy chat can start after the first answer.`
 +                        }
 +                        onStart={startBuddyStable}
 +                      />
@@ -56,7 +115,15 @@ index c2dc3f3c..c9fd7a4f 100644
              />
            </header>
          )}
-@@ -4906,6 +4939,13 @@ export default function ChatView(props: ChatViewProps) {
+@@ -4328,6 +4376,7 @@ export default function ChatView(props: ChatViewProps) {
+                   activeThreadKey={activeThreadKey}
+                   syncing={threadSyncPhase !== null}
+                   detailLoading={threadDetailLoading}
++                  ownOnly={isBuddyPane}
+                   citationRequest={citationRequest}
+                   citationHistory={citationHistory}
+                   onCiteAssistantText={citeAssistantTextStable}
+@@ -4906,6 +4955,13 @@ export default function ChatView(props: ChatViewProps) {
                </>
              )}
            </ThreadFindCanvas>
@@ -70,7 +137,7 @@ index c2dc3f3c..c9fd7a4f 100644
          </div>
  
          {embedded ? null : (
-@@ -4993,6 +5033,11 @@ export default function ChatView(props: ChatViewProps) {
+@@ -4993,6 +5049,11 @@ export default function ChatView(props: ChatViewProps) {
            onAddPullRequest={addPullRequestSurfaceStable}
            onAddPullRequests={addPullRequestsSurfaceStable}
            onAddDevice={addDeviceSurfaceStable}
@@ -82,6 +149,19 @@ index c2dc3f3c..c9fd7a4f 100644
            onAddSubagents={isServerThread ? addSubagentsSurfaceStable : undefined}
            onAddSideChat={sideChatsOffered ? openSideChatStable : undefined}
            browserAvailable={canOperatePreview && browserAvailable}
+diff --git a/apps/web/src/components/ConfirmDialogHost.tsx b/apps/web/src/components/ConfirmDialogHost.tsx
+index 7c15f81e..ee39ff35 100644
+--- a/apps/web/src/components/ConfirmDialogHost.tsx
++++ b/apps/web/src/components/ConfirmDialogHost.tsx
+@@ -91,7 +91,7 @@ export function ConfirmDialogHost() {
+         </AlertDialogHeader>
+         {details ? (
+           <ScrollArea scrollFade>
+-            <div className="px-6 pb-4">{details}</div>
++            <div className="px-4 pb-4">{details}</div>
+           </ScrollArea>
+         ) : null}
+         <AlertDialogFooter>
 diff --git a/apps/web/src/components/RightPanelTabs.tsx b/apps/web/src/components/RightPanelTabs.tsx
 index 0933370c..132d9cf9 100644
 --- a/apps/web/src/components/RightPanelTabs.tsx
@@ -161,6 +241,30 @@ index 0933370c..132d9cf9 100644
              onAddSubagents={props.onAddSubagents}
              onAddSideChat={props.onAddSideChat}
              browserAvailable={props.browserAvailable}
+diff --git a/apps/web/src/components/ThreadNotificationCoordinator.tsx b/apps/web/src/components/ThreadNotificationCoordinator.tsx
+index a2e1005d..49a9086c 100644
+--- a/apps/web/src/components/ThreadNotificationCoordinator.tsx
++++ b/apps/web/src/components/ThreadNotificationCoordinator.tsx
+@@ -55,6 +55,7 @@ import {
+   buildSidebarProjectSnapshots,
+   resolveSidebarProjectScope,
+ } from "../sidebarProjectGrouping";
++import { isBuddyShown } from "../cowcatbird/buddies";
+ import { useUiStateStore } from "../uiStateStore";
+ import { environmentProjects } from "../state/projects";
+ import { primaryEnvironmentIdAtom } from "../state/primaryEnvironment";
+@@ -132,7 +133,10 @@ export function startThreadNotifications(
+     const active = activeThread();
+     if (active.environmentId !== environmentId || active.threadId === undefined) return false;
+     if (active.threadId === thread.id) return true;
+-    return thread.lineage.sideChat === true && activePanelThreadId() === thread.id;
++    return (
++      (thread.lineage.sideChat === true && activePanelThreadId() === thread.id) ||
++      isBuddyShown({ environmentId, threadId: active.threadId }, thread.id)
++    );
+   };
+   const visitedAtMs = (thread: EnvironmentThreadShell) =>
+     thread.lastVisitedAt ? Date.parse(thread.lastVisitedAt) : Number.NEGATIVE_INFINITY;
 diff --git a/apps/web/src/components/chat/ChatComposer.tsx b/apps/web/src/components/chat/ChatComposer.tsx
 index 4f2ecd00..e7a9ac76 100644
 --- a/apps/web/src/components/chat/ChatComposer.tsx
@@ -545,6 +649,105 @@ index 2f664b8d..b60299a1 100644
            </ComposerBanner.Body>
          </ComposerBanner.Scroll>
        </CollapsiblePanel>
+diff --git a/apps/web/src/components/chat/McpAppFrame.tsx b/apps/web/src/components/chat/McpAppFrame.tsx
+index 30dfc1be..41992c85 100644
+--- a/apps/web/src/components/chat/McpAppFrame.tsx
++++ b/apps/web/src/components/chat/McpAppFrame.tsx
+@@ -30,7 +30,8 @@ import { flushSync } from "react-dom";
+ import { useLongLivedAssetUrl } from "~/assets/longLivedAssetUrls";
+ import { useOpenLink } from "~/browser/useOpenLink";
+ import { APP_BASE_NAME, APP_VERSION } from "~/branding";
+-import { isConfirmDialogActive, requestConfirmDialog } from "~/confirmDialog";
++import { isConfirmDialogActive } from "~/confirmDialog";
++import { askInCorner, isCornerQuestionOpen } from "~/cowcatbird/cornerQuestion";
+ import { useHtmlRenderTheme } from "~/hooks/useHtmlRenderTheme";
+ import { useStableCallback } from "~/hooks/useStableCallback";
+ import { Button } from "~/components/ui/button";
+@@ -266,13 +267,20 @@ export function McpAppFrame(props: {
+       };
+     };
+     // Return inline so approvals stay visible above the app.
+-    const ask = async (message: string) => {
++    const questions = new AbortController();
++    const ask = (
++      question: string,
++      yes: string,
++      shown: { readonly text?: string; readonly details?: string } = {},
++    ) => {
+       flushSync(() => setDisplayMode("inline"));
+-      const approved = await requestConfirmDialog(message);
+-      if (approved === undefined) {
+-        throw new McpAppHostRefusal({ message: "T3 could not ask for approval here." });
+-      }
+-      return approved;
++      return askInCorner({
++        ...shown,
++        question,
++        yes,
++        no: m(msg("Don't allow")),
++        signal: questions.signal,
++      });
+     };
+     const scope = () => {
+       const { environmentId, threadId, itemId } = readLive().props;
+@@ -289,6 +297,7 @@ export function McpAppFrame(props: {
+       (data) => host.receive(data),
+       (reason) => {
+         hostRef.current = null;
++        questions.abort();
+         host.dispose();
+         if (reason === "missing") setBridgeMissing(true);
+         else setNavigatedAway(true);
+@@ -309,7 +318,9 @@ export function McpAppFrame(props: {
+           throw new McpAppHostRefusal({ message: "This app cannot call that tool." });
+         if (!info.value.readOnly) {
+           const approved = await ask(
+-            `${m(msg`Allow ${{ server: app.server }} to run ${{ tool: info.value.title ?? name }}?`)}\n${JSON.stringify(args, null, 2)}`,
++            m(msg`Allow ${{ server: app.server }} to run ${{ tool: info.value.title ?? name }}?`),
++            m(msg("Allow")),
++            { details: JSON.stringify(args ?? {}, null, 2) },
+           );
+           if (approved !== true) throw new McpAppHostRefusal({ message: "Declined by the user." });
+         }
+@@ -355,7 +366,9 @@ export function McpAppFrame(props: {
+         if (send === undefined)
+           throw new McpAppHostRefusal({ message: "Messages are not available here." });
+         const approved = await ask(
+-          `${m(msg`Send this message from ${{ server: app.server }}?`)}\n${text}`,
++          m(msg`Send this message from ${{ server: app.server }}?`),
++          m(msg("Send")),
++          { text },
+         );
+         if (approved !== true) throw new McpAppHostRefusal({ message: "Declined by the user." });
+         requireCurrentDocument();
+@@ -383,6 +396,7 @@ export function McpAppFrame(props: {
+             performance.now() - lastPageInputAt < PAGE_ACTIVATION_MS ||
+             readLive().props.awaitingUser === true ||
+             isConfirmDialogActive() ||
++            isCornerQuestionOpen() ||
+             (otherFullscreen !== null && otherFullscreen !== boxRef.current))
+         ) {
+           return readLive().displayMode;
+@@ -392,7 +406,10 @@ export function McpAppFrame(props: {
+       },
+       downloadFile: async (files) => {
+         const names = files.map((file) => file.name).join(", ");
+-        const approved = await ask(m(msg`Save ${{ names }} from ${{ server: app.server }}?`));
++        const approved = await ask(
++          m(msg`Save ${{ names }} from ${{ server: app.server }}?`),
++          m(msg("Save")),
++        );
+         if (approved !== true) throw new McpAppHostRefusal({ message: "Declined by the user." });
+         for (const file of files) {
+           requireCurrentDocument();
+@@ -441,6 +458,7 @@ export function McpAppFrame(props: {
+     return () => {
+       hostRef.current = null;
+       frameRef.current = null;
++      questions.abort();
+       void host.teardown();
+       host.dispose();
+       documentLink.dispose();
 diff --git a/apps/web/src/components/chat/RightPanelSurfaceContent.tsx b/apps/web/src/components/chat/RightPanelSurfaceContent.tsx
 index 5579c782..98a1ca02 100644
 --- a/apps/web/src/components/chat/RightPanelSurfaceContent.tsx
@@ -570,7 +773,7 @@ index 5579c782..98a1ca02 100644
        return <ThreadSubagentsPanel key={scopedThreadKey(threadRef)} threadRef={threadRef} />;
      case "thread":
 diff --git a/apps/web/src/components/chat/SideThreadPane.tsx b/apps/web/src/components/chat/SideThreadPane.tsx
-index 54a8f2a1..2b4d6e27 100644
+index 54a8f2a1..5f758a5d 100644
 --- a/apps/web/src/components/chat/SideThreadPane.tsx
 +++ b/apps/web/src/components/chat/SideThreadPane.tsx
 @@ -19,7 +19,14 @@ import { isOrchestrationV2WorkActive } from "@t3tools/contracts/orchestrationV2"
@@ -598,7 +801,41 @@ index 54a8f2a1..2b4d6e27 100644
  }) {
    const { parentRef, surface } = props;
    const { threadId } = surface;
-@@ -396,19 +405,37 @@ export default function SideThreadPane(props: {
+@@ -210,7 +219,9 @@ export default function SideThreadPane(props: {
+   const [shownKind, setShownKind] = useState(liveKind);
+   if (liveKind !== null && liveKind !== shownKind) setShownKind(liveKind);
+   const kind = liveKind ?? shownKind ?? "subagent";
+-  const isSideChat = kind === "side-chat";
++  // The buddy is a normal chat, shown the way a side chat is.
++  const isBuddy = props.onStartNewBuddy !== undefined;
++  const isSideChat = isBuddy || kind === "side-chat";
+   // A focused pane stays focusable when its chat comes back, or focus would drop to the page then.
+   const [paneFocused, setPaneFocused] = useState(false);
+   const canOperate = useEnvironmentScope(parentRef.environmentId, AuthOrchestrationOperateScope);
+@@ -351,9 +362,11 @@ export default function SideThreadPane(props: {
+ 
+   const title =
+     thread === null
+-      ? isSideChat
+-        ? gt`Side chat`
+-        : gt`Subagent`
++      ? isBuddy
++        ? gt`Buddy chat`
++        : isSideChat
++          ? gt`Side chat`
++          : gt`Subagent`
+       : isSideChat
+         ? thread.title
+         : formatSubagentDisplayTitle(thread.title);
+@@ -391,24 +404,44 @@ export default function SideThreadPane(props: {
+             }
+             label={
+               canAddToChat
+-                ? gt`Adds this side chat to the main thread's next message.`
++                ? isBuddy
++                  ? gt`Adds this chat to your next message in the other one.`
++                  : gt`Adds this side chat to the main thread's next message.`
+                 : gt`Available after the first message.`
              }
              side="bottom"
            />
@@ -609,13 +846,13 @@ index 54a8f2a1..2b4d6e27 100644
 +                  variant="ghost"
 +                  size="icon-xs"
 +                  aria-label={gt`Start a new buddy chat`}
-+                  disabled={!canOperate || !canAddToChat}
++                  disabled={!canOperate || (!canAddToChat && renderState !== "missing")}
 +                  onClick={props.onStartNewBuddy}
 +                >
 +                  <SquarePenIcon />
 +                </Button>
 +              }
-+              label={gt`Start a new buddy chat. This one stays in the thread details.`}
++              label={gt`Start a new buddy chat. This one stays saved.`}
 +              side="bottom"
 +            />
 +          ) : (
@@ -646,48 +883,174 @@ index 54a8f2a1..2b4d6e27 100644
              onClick={props.onClose}
            >
              <XIcon />
+@@ -487,7 +520,9 @@ export default function SideThreadPane(props: {
+       )}
+       {renderState === "missing" ? (
+         <p className="p-3 text-xs text-muted-foreground">
+-          {isSideChat ? (
++          {isBuddy ? (
++            <T>This buddy chat was deleted. The pencil above starts a new one.</T>
++          ) : isSideChat ? (
+             <T>This side chat was deleted.</T>
+           ) : (
+             <T>This thread is no longer available.</T>
+diff --git a/apps/web/src/components/chat/ThreadTimeline.tsx b/apps/web/src/components/chat/ThreadTimeline.tsx
+index 33ee22ae..5d1ca2ae 100644
+--- a/apps/web/src/components/chat/ThreadTimeline.tsx
++++ b/apps/web/src/components/chat/ThreadTimeline.tsx
+@@ -26,6 +26,8 @@ export function ThreadTimeline({
+   activeThreadKey,
+   syncing,
+   detailLoading,
++  ownOnly,
++  historyControls,
+   ...timelineProps
+ }: Omit<ComponentProps<typeof MessagesTimeline>, "timelineEntries"> & {
+   /** Null until the thread's detail may load; see resolveThreadDetailRef. */
+@@ -37,8 +39,21 @@ export function ThreadTimeline({
+   activeThreadKey: string | null;
+   syncing: boolean;
+   detailLoading: boolean;
++  /** Leaves out what a copied chat took over from the chat next to it. */
++  ownOnly: boolean;
+ }) {
+-  const visibleTurnItems = useTimelineVisibleTurnItems(threadDetailRef);
++  const allTurnItems = useTimelineVisibleTurnItems(threadDetailRef);
++  const isOwn = (row: (typeof allTurnItems)[number]) => row.visibility !== "inherited";
++  // The header already says where it came from, so the row for the copying itself goes too.
++  const visibleTurnItems = ownOnly
++    ? allTurnItems.filter(
++        (row) =>
++          isOwn(row) &&
++          !(row.item.type === "fork" && row.item.targetThreadId === threadDetailRef?.threadId),
++      )
++    : allTurnItems;
++  // Anything older than what it took over is the other chat's too.
++  const controls = ownOnly && !allTurnItems.every(isOwn) ? undefined : historyControls;
+   const nodes = useThreadNodes(threadDetailRef);
+   const remembered = peekRememberedThreadTimeline<ReadonlyArray<TimelineEntry>>(activeThreadKey);
+   const serverEntries = useIncrementalTimelineEntries(
+@@ -66,7 +81,12 @@ export function ThreadTimeline({
+   }, [activeThreadKey, detailLoading, entries]);
+   return (
+     <FileLinkOpenerContext value={openFileLinkFromChat}>
+-      <MessagesTimeline {...timelineProps} syncing={syncing} timelineEntries={displayedEntries} />
++      <MessagesTimeline
++        {...timelineProps}
++        {...(controls === undefined ? {} : { historyControls: controls })}
++        syncing={syncing}
++        timelineEntries={displayedEntries}
++      />
+     </FileLinkOpenerContext>
+   );
+ }
 diff --git a/apps/web/src/components/chat/useSideChat.ts b/apps/web/src/components/chat/useSideChat.ts
-index 93c7d395..9c109019 100644
+index 93c7d395..d0619286 100644
 --- a/apps/web/src/components/chat/useSideChat.ts
 +++ b/apps/web/src/components/chat/useSideChat.ts
-@@ -59,6 +59,11 @@ export function useSideChat(input: {
+@@ -1,7 +1,7 @@
+ import { useMessages, msg } from "gt-react";
+ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+ 
+-import { CommandId, type ThreadId } from "@t3tools/contracts/baseSchemas";
++import { CommandId, type RunId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+ import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+ import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+ import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
+@@ -33,7 +33,13 @@ import { threadEnvironment } from "../../state/threads";
+ import { useAtomCommand } from "../../state/use-atom-command";
+ import { useOrchestrationCommand } from "../../state/use-orchestration-command";
+ 
+-const unconfirmedForks = makeUnconfirmedSideChatForks(() => window.sessionStorage);
++const unconfirmedSideChats = makeUnconfirmedSideChatForks(() => window.sessionStorage);
++// A buddy never continues a side chat that was lost on the way, or the other way around.
++const unconfirmedBuddies = makeUnconfirmedSideChatForks(() => ({
++  getItem: (key) => window.sessionStorage.getItem(`buddy.${key}`),
++  setItem: (key, value) => window.sessionStorage.setItem(`buddy.${key}`, value),
++  removeItem: (key) => window.sessionStorage.removeItem(`buddy.${key}`),
++}));
+ 
+ export type SideChatMessage = Pick<
+   StartThreadTurnInput["message"],
+@@ -59,14 +65,25 @@ export function useSideChat(input: {
      readonly modelSelection: ModelSelection | undefined;
    };
    readonly onError: (message: string) => void;
-+  /** Starts a side chat that keeps this name and shows somewhere other than a tab. */
-+  readonly named?: {
++  /** Starts a normal chat that keeps its name and shows somewhere other than a tab. */
++  readonly buddy?: {
 +    readonly title: string;
++    /** The finished answer it continues from. */
++    readonly runId: RunId | null;
 +    readonly show: (threadRef: ScopedThreadRef, threadId: ThreadId) => void;
 +  };
  }) {
    const m = useMessages();
    const pendingRef = useRef(false);
-@@ -67,6 +72,7 @@ export function useSideChat(input: {
++  const { buddy } = input;
++  const unconfirmedForks = buddy ? unconfirmedBuddies : unconfirmedSideChats;
+   const confirmSideChatTurn = useAtomCommand(threadEnvironment.confirmSideChatTurn, {
+     reportFailure: false,
    });
    const forkSideChat = useAtomCommand(threadEnvironment.forkSideChat, { reportFailure: false });
++  const forkFromRun = useAtomCommand(threadEnvironment.forkFromRun, { reportFailure: false });
    const deleteThread = useAtomCommand(threadEnvironment.delete, { reportFailure: false });
 +  const updateMetadata = useAtomCommand(threadEnvironment.updateMetadata, { reportFailure: false });
    const setThreadRuntimeMode = useOrchestrationCommand(threadEnvironment.setRuntimeMode, {
      reportFailure: false,
    });
-@@ -137,7 +143,7 @@ export function useSideChat(input: {
-         sourceThreadId: threadRef.threadId,
-         targetThreadId,
-         // oxlint-disable-next-line t3code/no-untranslated-copy -- stored on the server as the thread title, shared by every viewer
+@@ -89,6 +106,7 @@ export function useSideChat(input: {
+   ): Promise<boolean> => {
+     const { message, draft } = content;
+     const { runtimeMode, modelSelection } = input.readSettings();
++    if (buddy && buddy.runId === null) return false;
+     const readShell = (targetThreadId: ThreadId) =>
+       readThreadShell(scopeThreadRef(threadRef.environmentId, targetThreadId));
+     const turnKey = message === undefined ? undefined : sideChatTurnKey(message);
+@@ -130,19 +148,24 @@ export function useSideChat(input: {
+     }
+     // Stored before sending so a reload while the fork is in flight still resends it.
+     unconfirmedForks.write(threadRef, { targetThreadId, commandId });
+-    const fork = await forkSideChat({
+-      environmentId: threadRef.environmentId,
+-      input: {
+-        commandId,
+-        sourceThreadId: threadRef.threadId,
+-        targetThreadId,
+-        // oxlint-disable-next-line t3code/no-untranslated-copy -- stored on the server as the thread title, shared by every viewer
 -        title: "Side chat",
-+        title: input.named?.title ?? "Side chat",
-       },
-     });
+-      },
+-    });
++    const copy = { commandId, sourceThreadId: threadRef.threadId, targetThreadId };
++    const fork =
++      buddy && buddy.runId !== null
++        ? await forkFromRun({
++            environmentId: threadRef.environmentId,
++            input: { ...copy, runId: buddy.runId, title: buddy.title },
++          })
++        : await forkSideChat({
++            environmentId: threadRef.environmentId,
++            // oxlint-disable-next-line t3code/no-untranslated-copy -- stored on the server as the thread title, shared by every viewer
++            input: { ...copy, title: "Side chat" },
++          });
      if (fork._tag === "Failure") {
-@@ -168,6 +174,18 @@ export function useSideChat(input: {
+       if (!isAtomCommandOutcomeUnknown(fork)) unconfirmedForks.clear(threadRef, commandId);
+-      reportFailure(fork, m(msg("Could not start a side chat.")));
++      reportFailure(
++        fork,
++        buddy ? m(msg("Could not start the buddy chat.")) : m(msg("Could not start a side chat.")),
++      );
+       return false;
+     }
+     if (!(await waitForThreadShell(targetRef))) {
+@@ -168,6 +191,18 @@ export function useSideChat(input: {
          input: { threadId: targetThreadId, onlyIfUnused: true },
        });
      };
-+    if (input.named) {
++    if (buddy) {
 +      // Only a rename keeps the name: the first message replaces the one a fork starts with.
 +      const renamed = await updateMetadata({
 +        environmentId: threadRef.environmentId,
-+        input: { threadId: targetThreadId, title: input.named.title },
++        input: { threadId: targetThreadId, title: buddy.title },
 +      });
 +      if (renamed._tag === "Failure") {
 +        reportFailure(renamed, m(msg("Could not name the new chat.")));
@@ -698,12 +1061,12 @@ index 93c7d395..9c109019 100644
      if (runtimeMode !== sideChat.runtimeMode) {
        const mode = await setThreadRuntimeMode({
          environmentId: threadRef.environmentId,
-@@ -214,6 +232,10 @@ export function useSideChat(input: {
+@@ -214,6 +249,10 @@ export function useSideChat(input: {
        if (modelSelection !== undefined) drafts.setModelSelection(targetRef, modelSelection);
        if (draft !== undefined) drafts.setPrompt(targetRef, draft);
      }
-+    if (input.named) {
-+      input.named.show(threadRef, targetThreadId);
++    if (buddy) {
++      buddy.show(threadRef, targetThreadId);
 +      return true;
 +    }
      openPanel(() => useRightPanelStore.getState().openThread(threadRef, targetThreadId));
@@ -777,6 +1140,99 @@ index 8999090d..c29da8d3 100644
  }
  
  function SidebarUtilityItem({
+diff --git a/apps/web/src/components/ui/alert-dialog.tsx b/apps/web/src/components/ui/alert-dialog.tsx
+index e3d73ac0..e3566f13 100644
+--- a/apps/web/src/components/ui/alert-dialog.tsx
++++ b/apps/web/src/components/ui/alert-dialog.tsx
+@@ -2,11 +2,7 @@ import { AlertDialog as AlertDialogPrimitive } from "@base-ui/react/alert-dialog
+ import { useRender } from "@base-ui/react/use-render";
+ 
+ import { cn } from "~/lib/utils";
+-import {
+-  DIALOG_BACKDROP_CLASS,
+-  DIALOG_MOBILE_SHEET_CLASS,
+-  DIALOG_POPUP_CLASS,
+-} from "~/components/ui/dialog-styles";
++import { DIALOG_MOBILE_SHEET_CLASS, DIALOG_POPUP_CLASS } from "~/components/ui/dialog-styles";
+ import {
+   ControlledOpenContext,
+   DialogAction,
+@@ -29,7 +25,7 @@ function AlertDialogBackdrop({ className, ...props }: AlertDialogPrimitive.Backd
+   return (
+     <AlertDialogPrimitive.Backdrop
+       forceRender
+-      className={cn(DIALOG_BACKDROP_CLASS, className)}
++      className={cn("fixed inset-0 z-50", className)}
+       data-slot="alert-dialog-backdrop"
+       {...props}
+     />
+@@ -41,7 +37,7 @@ function AlertDialogViewport({ className, ...props }: AlertDialogPrimitive.Viewp
+     <AlertDialogPrimitive.Viewport
+       // Electron drag regions ignore z-index, so without no-drag a click over a header drag strip never reaches the page.
+       className={cn(
+-        "fixed inset-0 z-50 grid grid-rows-[1fr_auto_1fr] justify-items-center p-4 [-webkit-app-region:no-drag]",
++        "pointer-events-none fixed inset-0 z-50 grid grid-rows-[minmax(0,1fr)] items-start justify-items-end p-4 pt-[calc(var(--workspace-topbar-height)+--spacing(2))] [-webkit-app-region:no-drag]",
+         className,
+       )}
+       data-slot="alert-dialog-viewport"
+@@ -67,7 +63,7 @@ function AlertDialogPopup({
+       <AlertDialogPrimitive.Popup
+         className={cn(
+           DIALOG_POPUP_CLASS,
+-          "row-start-2 max-h-full max-w-lg text-popover-foreground",
++          "pointer-events-auto max-h-full max-w-sm text-popover-foreground max-sm:row-start-2",
+           bottomStickOnMobile && DIALOG_MOBILE_SHEET_CLASS,
+           className,
+         )}
+@@ -80,7 +76,13 @@ function AlertDialogPopup({
+   });
+   return (
+     <AlertDialogPortal container={portalContainer ?? inheritedContainer}>
+-      <AlertDialogBackdrop />
++      {/* A question in the corner, so the page stays readable. A click next to it says no. */}
++      <AlertDialogPrimitive.Close
++        nativeButton={false}
++        tabIndex={-1}
++        aria-hidden
++        render={<AlertDialogBackdrop />}
++      />
+       <AlertDialogViewport
+         className={cn(bottomStickOnMobile && "max-sm:grid-rows-[1fr_auto] max-sm:p-0 max-sm:pt-12")}
+       >
+@@ -93,10 +95,7 @@ function AlertDialogPopup({
+ function AlertDialogHeader({ className, ...props }: React.ComponentProps<"div">) {
+   return (
+     <div
+-      className={cn(
+-        "flex min-h-0 flex-col gap-2 p-6 text-center max-sm:pb-4 sm:text-left",
+-        className,
+-      )}
++      className={cn("flex min-h-0 flex-col gap-1.5 p-4 text-center sm:text-left", className)}
+       data-slot="alert-dialog-header"
+       {...props}
+     />
+@@ -113,9 +112,9 @@ function AlertDialogFooter({
+   return (
+     <div
+       className={cn(
+-        "flex flex-col-reverse gap-2 px-6 sm:flex-row sm:flex-wrap sm:justify-end sm:rounded-b-[calc(var(--radius-2xl)-1px)]",
+-        variant === "default" && "border-t bg-muted/72 py-4",
+-        variant === "bare" && "pb-6",
++        "flex flex-col-reverse gap-2 px-4 sm:flex-row sm:flex-wrap sm:justify-end sm:rounded-b-[calc(var(--radius-2xl)-1px)]",
++        variant === "default" && "pb-4",
++        variant === "bare" && "pb-4",
+         className,
+       )}
+       data-slot="alert-dialog-footer"
+@@ -127,7 +126,7 @@ function AlertDialogFooter({
+ function AlertDialogTitle({ className, ...props }: AlertDialogPrimitive.Title.Props) {
+   return (
+     <AlertDialogPrimitive.Title
+-      className={cn("wrap-anywhere shrink-0 font-semibold text-xl leading-snug", className)}
++      className={cn("wrap-anywhere shrink-0 font-semibold text-base leading-snug", className)}
+       data-slot="alert-dialog-title"
+       {...props}
+     />
 diff --git a/apps/web/src/lib/copyThreadReference.ts b/apps/web/src/lib/copyThreadReference.ts
 index b3f6267a..ac76b77a 100644
 --- a/apps/web/src/lib/copyThreadReference.ts
@@ -924,13 +1380,36 @@ index c65ed390..3a60ea57 100644
          <ThreadLinkPrompt threadRef={shownTarget.threadRef} />
        ) : null}
 diff --git a/apps/web/src/state/entities.ts b/apps/web/src/state/entities.ts
-index 0aeb18da..d128beb4 100644
+index 0aeb18da..1e60e7a7 100644
 --- a/apps/web/src/state/entities.ts
 +++ b/apps/web/src/state/entities.ts
-@@ -298,6 +298,13 @@ export function useQuietThreadShells(live = false): ReadonlyArray<EnvironmentThr
+@@ -298,6 +298,36 @@ export function useQuietThreadShells(live = false): ReadonlyArray<EnvironmentThr
    );
  }
  
++/** The normal chats copied from a chat, for its buddy; its side chats are in `useSideChats`. */
++const forksAtom = Atom.family((key: string) => {
++  const ref = parseThreadKey(key);
++  let previous: ReadonlyArray<EnvironmentThreadShell> = [];
++  return Atom.make((get) => {
++    const next = get(environmentThreadShells.quietThreadShellsAtom).filter(
++      ({ environmentId, lineage }) =>
++        environmentId === ref.environmentId &&
++        lineage.parentThreadId === ref.threadId &&
++        lineage.relationshipToParent === "fork" &&
++        lineage.sideChat !== true,
++    );
++    if (next.length !== previous.length || next.some((chat, index) => chat !== previous[index])) {
++      previous = next;
++    }
++    return previous;
++  }).pipe(Atom.withLabel(`web-thread-forks:${key}`));
++});
++
++export function useForks(ref: ScopedThreadRef | null): ReadonlyArray<EnvironmentThreadShell> {
++  return useAtomValue(ref === null ? EMPTY_THREAD_SHELLS_ATOM : forksAtom(threadKey(ref)));
++}
++
 +/** A main chat's side chats; only ids, titles and what they wait for stay current. */
 +export function useSideChats(ref: ScopedThreadRef | null): ReadonlyArray<EnvironmentThreadShell> {
 +  return useAtomValue(
