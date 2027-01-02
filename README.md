@@ -28,6 +28,11 @@ There are eight animals: cow, cat, bird, dog, bunny, frog, penguin and fox.
 | --- | --- | --- |
 | ![Winter forest](docs/winter.jpg) | ![Ocean islands](docs/ocean.jpg) | ![Night](docs/night.jpg) |
 
+## What it adds to your chats
+
+- **Buddy chat** is a second full chat beside the main one. The Buddy button opens it, and closing it only hides it. It starts out knowing the main chat.
+- **Pick by picture**: when a reply shows 2 to 12 pictures, click the ones you want, draw on them or add a note, and send.
+
 ## Try it without T3 Code
 
 You need [Node](https://nodejs.org).

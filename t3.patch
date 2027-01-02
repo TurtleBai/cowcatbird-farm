@@ -1,8 +1,70 @@
 diff --git a/apps/web/src/components/ChatView.tsx b/apps/web/src/components/ChatView.tsx
-index c2dc3f3c..2d8ba64f 100644
+index c2dc3f3c..faa294c2 100644
 --- a/apps/web/src/components/ChatView.tsx
 +++ b/apps/web/src/components/ChatView.tsx
-@@ -4993,6 +4993,11 @@ export default function ChatView(props: ChatViewProps) {
+@@ -46,6 +46,8 @@ import { useRightPanelActions } from "./chat/useRightPanelActions";
+ import { type TerminalLaunchContext, useChatTerminalActions } from "./chat/useChatTerminalActions";
+ import { useComposerSend } from "./chat/useComposerSend";
+ import { useComposerResume } from "./chat/useComposerResume";
++import { BUDDY_TITLE } from "../cowcatbird/buddies";
++import { BuddyButton, BuddyPane, openBuddy } from "../cowcatbird/BuddyChat";
+ import { ThreadFind, ThreadFindCanvas } from "./chat/ThreadFindProvider";
+ import { closeThreadFindIn, openThreadFind, useThreadFindOpen } from "./chat/threadFindStore";
+ import { THREAD_FIND_BAR_RESERVED_HEIGHT } from "./chat/ThreadFindBar";
+@@ -3527,6 +3529,18 @@ export default function ChatView(props: ChatViewProps) {
+       if (activeThread) setThreadError(activeThread.id, message);
+     },
+   });
++  const buddyChat = useSideChat({
++    threadRef: sideChatsOffered && isServerThread ? activeThreadRef : null,
++    readSettings: () => ({
++      runtimeMode,
++      modelSelection: composerRef.current?.getSendContext().selectedModelSelection,
++    }),
++    onError: (message) => {
++      if (activeThread) setThreadError(activeThread.id, message);
++    },
++    named: { title: BUDDY_TITLE, show: openBuddy },
++  });
++  const startBuddyStable = useStableCallback(() => void buddyChat.open());
+   // An embedded thread's commands run in its host's terminal, which is the host's checkout.
+   const runsOutsideHostCheckout =
+     embedded && (activeThread?.worktreePath ?? null) !== panelHostWorktreePath;
+@@ -4259,6 +4273,19 @@ export default function ChatView(props: ChatViewProps) {
+                 ? { onOpenProjectSettings: handleOpenDraftProjectSettingsStable }
+                 : {})}
+               {...(threadFindEnabled ? { onFindInThread: openThreadFindStable } : {})}
++              buddyButton={
++                sideChatsOffered && activeThreadRef ? (
++                  <BuddyButton
++                    mainRef={activeThreadRef}
++                    disabledReason={
++                      isServerThread
++                        ? sideChatDisabledReason
++                        : gt`The buddy chat starts after the first message.`
++                    }
++                    onStart={startBuddyStable}
++                  />
++                ) : null
++              }
+             />
+           </header>
+         )}
+@@ -4906,6 +4933,13 @@ export default function ChatView(props: ChatViewProps) {
+               </>
+             )}
+           </ThreadFindCanvas>
++          {sideChatsOffered && isServerThread && activeThreadRef ? (
++            <BuddyPane
++              mainRef={activeThreadRef}
++              parentPanel={sideChatParentPanel}
++              onStartNew={startBuddyStable}
++            />
++          ) : null}
+         </div>
+ 
+         {embedded ? null : (
+@@ -4993,6 +5027,11 @@ export default function ChatView(props: ChatViewProps) {
            onAddPullRequest={addPullRequestSurfaceStable}
            onAddPullRequests={addPullRequestsSurfaceStable}
            onAddDevice={addDeviceSurfaceStable}
@@ -84,6 +146,368 @@ index 0933370c..92edd33f 100644
              onAddSubagents={props.onAddSubagents}
              onAddSideChat={props.onAddSideChat}
              browserAvailable={props.browserAvailable}
+diff --git a/apps/web/src/components/chat/ChatComposer.tsx b/apps/web/src/components/chat/ChatComposer.tsx
+index 4f2ecd00..c77ccc96 100644
+--- a/apps/web/src/components/chat/ChatComposer.tsx
++++ b/apps/web/src/components/chat/ChatComposer.tsx
+@@ -296,6 +296,8 @@ import { ComposerFooterPrimaryActions } from "./ComposerFooterControls";
+ import { FileLinkOpenerContext } from "../files/fileLinkOpener";
+ import { openFileLinkFromChat } from "../files/FilePreviewDialog";
+ import { ComposerPendingUserInputPanel } from "./ComposerPendingUserInputPanel";
++import { PickFromReply, type PickActions } from "~/cowcatbird/PicturePick";
++import { withPick } from "~/cowcatbird/pictures";
+ import { resolveComposerMenuActiveItemId } from "./composerMenuHighlight";
+ import { buildPullRequestReferenceContext } from "../pullRequest/pullRequestDetail.logic";
+ import { getComposerPromptInjectionState, getComposerReasoningStep } from "./composerProviderState";
+@@ -3960,6 +3962,42 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+     });
+   };
+ 
++  const sendPicked = useStableCallback((line: string, options?: ReadonlyArray<string>) => {
++    if (speechInput.freezesEditor) return;
++    const question = activePendingProgress?.activeQuestion;
++    const plainAnswer =
++      question &&
++      options &&
++      promptRef.current.trim() === "" &&
++      composerImagesRef.current.length + composerFilesRef.current.length === 0 &&
++      countPreparingComposerImages(attachmentTargetKey) === 0;
++    if (plainAnswer) {
++      const selected = activePendingProgress.selectedOptionValues;
++      const changed = question.multiSelect
++        ? [
++            ...selected.filter((value) => !options.includes(value)),
++            ...options.filter((value) => !selected.includes(value)),
++          ]
++        : options.filter((value) => !selected.includes(value));
++      if (!changed.every((value) => onSelectActivePendingUserInputOption(question.id, value)))
++        return;
++    } else if (
++      !applyPromptReplacement(0, promptRef.current.length, withPick(line, promptRef.current), {
++        focusEditorAfterReplace: false,
++      })
++    ) {
++      return;
++    }
++    // The send reads the draft as it was last drawn.
++    window.requestAnimationFrame(() => submitComposerRef.current(undefined, undefined));
++  });
++  const pickActions: PickActions = {
++    send: sendPicked,
++    attach: (file) =>
++      stageComposerAttachments([file], { focus: false }).then(({ staged }) => staged > 0),
++    expand: onExpandImage,
++  };
++
+   const onComposerCommandKeyStable = useStableCallback(onComposerCommandKey);
+   const isPathQueryActiveStable = useStableCallback(
+     () => resolveActiveComposerTrigger().trigger?.kind === "path",
+@@ -5155,11 +5193,18 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+                       onToggleOption={onSelectActivePendingUserInputOption}
+                       onAdvance={onAdvanceActivePendingUserInput}
+                       onDismiss={onDismissActivePendingUserInput}
++                      pickActions={pickActions}
+                     />
+                   </FileLinkOpenerContext>
+                 ) : null}
+               </ComposerBanner.Root>
+             </ComposerBanner.Attachment>
++          ) : phase !== "running" && phase !== "connecting" && activeThread ? (
++            <PickFromReply
++              disabled={!canOperateThread || isSendBusy || sendDisabledReason !== null}
++              where={{ threadRef: routeThreadRef, cwd: gitCwd ?? undefined }}
++              actions={pickActions}
++            />
+           ) : null}
+         </ComposerBanner.Column>
+         <ComposerStashBadge
+diff --git a/apps/web/src/components/chat/ChatHeader.tsx b/apps/web/src/components/chat/ChatHeader.tsx
+index 5bbb6fe4..f37c9b18 100644
+--- a/apps/web/src/components/chat/ChatHeader.tsx
++++ b/apps/web/src/components/chat/ChatHeader.tsx
+@@ -23,6 +23,7 @@ import {
+   useState,
+   type KeyboardEvent as ReactKeyboardEvent,
+   type MouseEvent as ReactMouseEvent,
++  type ReactNode,
+ } from "react";
+ import { flushSync } from "react-dom";
+ import { isTrailingDoubleClick } from "../Sidebar.logic";
+@@ -74,6 +75,8 @@ interface ChatHeaderProps {
+   onNewThreadInProject?: (() => void) | undefined;
+   onOpenProjectSettings?: (() => void) | undefined;
+   onFindInThread?: ((threadRef: ScopedThreadRef) => void) | undefined;
++  /** Opens the chat's buddy chat. */
++  buddyButton?: ReactNode;
+ }
+ 
+ function resolveRenameCommit(input: {
+@@ -102,6 +105,7 @@ export const ChatHeader = memo(function ChatHeader({
+   onNewThreadInProject,
+   onOpenProjectSettings,
+   onFindInThread,
++  buddyButton,
+ }: ChatHeaderProps) {
+   const gt = useGT();
+   const m = useMessages();
+@@ -487,6 +491,7 @@ export const ChatHeader = memo(function ChatHeader({
+         </WorkspaceBreadcrumbItem>
+       </WorkspaceBreadcrumb>
+       {isServerThread ? <GuestShareIndicator threadRef={activeThreadRef} /> : null}
++      {buddyButton}
+     </div>
+   );
+ });
+diff --git a/apps/web/src/components/chat/ComposerPendingUserInputPanel.tsx b/apps/web/src/components/chat/ComposerPendingUserInputPanel.tsx
+index 2f664b8d..b60299a1 100644
+--- a/apps/web/src/components/chat/ComposerPendingUserInputPanel.tsx
++++ b/apps/web/src/components/chat/ComposerPendingUserInputPanel.tsx
+@@ -27,6 +27,7 @@ import { useOwnerWindow } from "~/lib/ownerWindow";
+ import { isInSideChatPane } from "~/lib/sideChatPane";
+ import { ComposerBanner } from "./ComposerBanner";
+ import ChatMarkdown from "../ChatMarkdown";
++import { type PickActions, PictureOptions, useQuestionPictures } from "~/cowcatbird/PicturePick";
+ 
+ interface PendingUserInputPanelProps {
+   pendingUserInputs: PendingUserInput[];
+@@ -40,6 +41,8 @@ interface PendingUserInputPanelProps {
+   onToggleOption: (questionId: string, optionValue: string) => boolean;
+   onAdvance: () => void;
+   onDismiss: (requestId: RuntimeRequestId) => void;
++  /** Lets a question about pictures be answered by clicking one. */
++  pickActions?: PickActions;
+ }
+ 
+ export const ComposerPendingUserInputPanel = memo(function ComposerPendingUserInputPanel({
+@@ -53,6 +56,7 @@ export const ComposerPendingUserInputPanel = memo(function ComposerPendingUserIn
+   onToggleOption,
+   onAdvance,
+   onDismiss,
++  pickActions,
+ }: PendingUserInputPanelProps) {
+   if (pendingUserInputs.length === 0) return null;
+   const activePrompt = pendingUserInputs[0];
+@@ -71,6 +75,7 @@ export const ComposerPendingUserInputPanel = memo(function ComposerPendingUserIn
+       onToggleOption={onToggleOption}
+       onAdvance={onAdvance}
+       onDismiss={onDismiss}
++      pickActions={pickActions}
+     />
+   );
+ });
+@@ -86,6 +91,7 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
+   onToggleOption,
+   onAdvance,
+   onDismiss,
++  pickActions,
+ }: {
+   prompt: PendingUserInput;
+   cwd: string | undefined;
+@@ -97,6 +103,7 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
+   onToggleOption: (questionId: string, optionValue: string) => boolean;
+   onAdvance: () => void;
+   onDismiss: (requestId: RuntimeRequestId) => void;
++  pickActions: PickActions | undefined;
+ }) {
+   const gt = useGT();
+   // Message-mode requests remain answerable after their provider turn ends.
+@@ -120,6 +127,7 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
+     (option) =>
+       !customAnswerActive && progress.selectedOptionValues.includes(option.value ?? option.label),
+   );
++  const optionPictures = useQuestionPictures(activeQuestion?.options, { threadRef, cwd });
+   const isCollapsed = collapsedQuestionId !== null && collapsedQuestionId === activeQuestion?.id;
+ 
+   if (
+@@ -183,7 +191,11 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
+   const selectOptionFromShortcut = useEffectEvent(handleOptionSelection);
+   const backgroundThread = use(BackgroundThreadContext);
+   const shortcutOptionCount =
+-    activeQuestion && !responseDisabled && !isCollapsed && !backgroundThread
++    activeQuestion &&
++    !responseDisabled &&
++    !isCollapsed &&
++    !backgroundThread &&
++    !(optionPictures && pickActions)
+       ? Math.min(activeQuestion.options.length, 9)
+       : 0;
+   const answerBoxFocused = useSyncExternalStore(
+@@ -330,84 +342,98 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
+                 className={cn("pt-0.5 text-foreground/85", questionTextAlign)}
+               />
+             </div>
+-            {/* Rows span the header row's width so the radios align with the question text and the shortcut column sits under the dismiss button. */}
+-            <div
+-              ref={optionsRef}
+-              role="group"
+-              aria-labelledby={questionTextId}
+-              className="-ms-2 mt-1.5 sm:-ms-1.5"
+-            >
+-              {activeQuestion.options.map((option, index) => {
+-                const optionValue = option.value ?? option.label;
+-                const isOptimisticallySelected =
+-                  optimisticSingleSelect?.questionId === activeQuestion.id &&
+-                  optimisticSingleSelect.optionValue === optionValue;
+-                const isSelected =
+-                  isOptimisticallySelected || draftSelectedOptions?.[index] === true;
+-                const className = cn(
+-                  questionTextAlign,
+-                  "group flex w-full items-start gap-2.5 rounded-md bg-transparent py-1.5 ps-2 sm:ps-1.5 outline-none transition-colors duration-150 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-primary/25",
+-                  isSelected ? "text-foreground" : "text-foreground/70 hover:bg-muted/30",
+-                  (disabled || isResponding) && "opacity-50 cursor-not-allowed",
+-                  !disabled && !isResponding && "cursor-pointer",
+-                );
+-                // The h-5 slots match the label's line box, so the indicator and shortcut stay on its first line.
+-                const content = (
+-                  <>
+-                    <span className="pointer-events-none flex h-5 shrink-0 items-center">
+-                      {activeQuestion.multiSelect ? (
+-                        <CheckboxMark checked={isSelected} variant="contrast" />
+-                      ) : (
+-                        <OptionRadio checked={isSelected} />
+-                      )}
+-                    </span>
+-                    <div className="min-w-0 flex-1 flex flex-col gap-0.5">
+-                      <span className="text-sm font-medium" dir={textDirection(option.label)}>
+-                        {option.label}
+-                      </span>
+-                      {option.description && option.description !== option.label ? (
+-                        <span
+-                          className="text-secondary-label text-2xs"
+-                          dir={textDirection(option.description)}
+-                        >
+-                          {option.description}
++            {optionPictures && pickActions ? (
++              <PictureOptions
++                options={activeQuestion.options}
++                pictures={optionPictures}
++                multiSelect={activeQuestion.multiSelect === true}
++                canType={activeQuestion.allowCustomAnswer !== false}
++                disabled={disabled || isResponding}
++                where={{ threadRef, cwd }}
++                actions={pickActions}
++              />
++            ) : (
++              <>
++                {/* Rows span the header row's width so the radios align with the question text and the shortcut column sits under the dismiss button. */}
++                <div
++                  ref={optionsRef}
++                  role="group"
++                  aria-labelledby={questionTextId}
++                  className="-ms-2 mt-1.5 sm:-ms-1.5"
++                >
++                  {activeQuestion.options.map((option, index) => {
++                    const optionValue = option.value ?? option.label;
++                    const isOptimisticallySelected =
++                      optimisticSingleSelect?.questionId === activeQuestion.id &&
++                      optimisticSingleSelect.optionValue === optionValue;
++                    const isSelected =
++                      isOptimisticallySelected || draftSelectedOptions?.[index] === true;
++                    const className = cn(
++                      questionTextAlign,
++                      "group flex w-full items-start gap-2.5 rounded-md bg-transparent py-1.5 ps-2 sm:ps-1.5 outline-none transition-colors duration-150 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-primary/25",
++                      isSelected ? "text-foreground" : "text-foreground/70 hover:bg-muted/30",
++                      (disabled || isResponding) && "opacity-50 cursor-not-allowed",
++                      !disabled && !isResponding && "cursor-pointer",
++                    );
++                    // The h-5 slots match the label's line box, so the indicator and shortcut stay on its first line.
++                    const content = (
++                      <>
++                        <span className="pointer-events-none flex h-5 shrink-0 items-center">
++                          {activeQuestion.multiSelect ? (
++                            <CheckboxMark checked={isSelected} variant="contrast" />
++                          ) : (
++                            <OptionRadio checked={isSelected} />
++                          )}
+                         </span>
+-                      ) : null}
+-                    </div>
+-                    {index < 9 ? (
+-                      <span className="flex h-5 min-w-7 shrink-0 items-center justify-end sm:min-w-6">
+-                        <Kbd>{`${shortcutBadgePrefix}${index + 1}`}</Kbd>
+-                      </span>
+-                    ) : null}
+-                  </>
+-                );
+-                // The preview sits outside the button: it can hold links, and a click on a single-select option advances.
+-                return (
+-                  <div key={`${activeQuestion.id}:${optionValue}`}>
+-                    <button
+-                      type="button"
+-                      aria-pressed={isSelected}
+-                      disabled={disabled || isResponding}
+-                      onClick={() => {
+-                        handleOptionSelection(activeQuestion.id, optionValue);
+-                      }}
+-                      className={className}
+-                    >
+-                      {content}
+-                    </button>
+-                    {option.preview ? (
+-                      <ChatMarkdown
+-                        text={option.preview}
+-                        cwd={cwd}
+-                        threadRef={threadRef}
+-                        lineBreaks
+-                        className="ps-9 pe-2 pb-1.5 text-xs text-foreground/70 sm:ps-8"
+-                      />
+-                    ) : null}
+-                  </div>
+-                );
+-              })}
+-            </div>
++                        <div className="min-w-0 flex-1 flex flex-col gap-0.5">
++                          <span className="text-sm font-medium" dir={textDirection(option.label)}>
++                            {option.label}
++                          </span>
++                          {option.description && option.description !== option.label ? (
++                            <span
++                              className="text-secondary-label text-2xs"
++                              dir={textDirection(option.description)}
++                            >
++                              {option.description}
++                            </span>
++                          ) : null}
++                        </div>
++                        {index < 9 ? (
++                          <span className="flex h-5 min-w-7 shrink-0 items-center justify-end sm:min-w-6">
++                            <Kbd>{`${shortcutBadgePrefix}${index + 1}`}</Kbd>
++                          </span>
++                        ) : null}
++                      </>
++                    );
++                    // The preview sits outside the button: it can hold links, and a click on a single-select option advances.
++                    return (
++                      <div key={`${activeQuestion.id}:${optionValue}`}>
++                        <button
++                          type="button"
++                          aria-pressed={isSelected}
++                          disabled={disabled || isResponding}
++                          onClick={() => {
++                            handleOptionSelection(activeQuestion.id, optionValue);
++                          }}
++                          className={className}
++                        >
++                          {content}
++                        </button>
++                        {option.preview ? (
++                          <ChatMarkdown
++                            text={option.preview}
++                            cwd={cwd}
++                            threadRef={threadRef}
++                            lineBreaks
++                            className="ps-9 pe-2 pb-1.5 text-xs text-foreground/70 sm:ps-8"
++                          />
++                        ) : null}
++                      </div>
++                    );
++                  })}
++                </div>
++              </>
++            )}
+           </ComposerBanner.Body>
+         </ComposerBanner.Scroll>
+       </CollapsiblePanel>
 diff --git a/apps/web/src/components/chat/RightPanelSurfaceContent.tsx b/apps/web/src/components/chat/RightPanelSurfaceContent.tsx
 index 5579c782..82020c28 100644
 --- a/apps/web/src/components/chat/RightPanelSurfaceContent.tsx
@@ -105,6 +529,146 @@ index 5579c782..82020c28 100644
      case "subagents":
        return <ThreadSubagentsPanel key={scopedThreadKey(threadRef)} threadRef={threadRef} />;
      case "thread":
+diff --git a/apps/web/src/components/chat/SideThreadPane.tsx b/apps/web/src/components/chat/SideThreadPane.tsx
+index 54a8f2a1..2b4d6e27 100644
+--- a/apps/web/src/components/chat/SideThreadPane.tsx
++++ b/apps/web/src/components/chat/SideThreadPane.tsx
+@@ -19,7 +19,14 @@ import { isOrchestrationV2WorkActive } from "@t3tools/contracts/orchestrationV2"
+ import { threadContextRecord } from "@t3tools/shared/composerContextReferences";
+ import { deriveSubagentElapsedMs } from "@t3tools/shared/orchestrationTiming";
+ import { T, useGT, useMessages } from "gt-react";
+-import { ArrowLeftIcon, ArrowUpRightIcon, SquareIcon, Trash2Icon, XIcon } from "lucide-react";
++import {
++  ArrowLeftIcon,
++  ArrowUpRightIcon,
++  SquareIcon,
++  SquarePenIcon,
++  Trash2Icon,
++  XIcon,
++} from "lucide-react";
+ import { useEffect, useState, type ReactNode } from "react";
+ 
+ import { useClosedViewStore } from "../../closedViewStore";
+@@ -150,6 +157,8 @@ export default function SideThreadPane(props: {
+   readonly onClose: () => void;
+   readonly onBackToSubagents?: (() => void) | undefined;
+   readonly onOpenInMainView?: (() => void) | undefined;
++  /** Set for the buddy chat, which is kept: closing hides it, and a new one can take its place. */
++  readonly onStartNewBuddy?: (() => void) | undefined;
+ }) {
+   const { parentRef, surface } = props;
+   const { threadId } = surface;
+@@ -396,19 +405,37 @@ export default function SideThreadPane(props: {
+             }
+             side="bottom"
+           />
++          {props.onStartNewBuddy ? (
++            <SharedTooltipTrigger
++              render={
++                <Button
++                  variant="ghost"
++                  size="icon-xs"
++                  aria-label={gt`Start a new buddy chat`}
++                  disabled={!canOperate || !canAddToChat}
++                  onClick={props.onStartNewBuddy}
++                >
++                  <SquarePenIcon />
++                </Button>
++              }
++              label={gt`Start a new buddy chat. This one stays in the thread details.`}
++              side="bottom"
++            />
++          ) : (
++            <Button
++              variant="ghost"
++              size="icon-xs"
++              aria-label={gt`Delete side chat`}
++              disabled={!canOperate || shell === null || deleting}
++              onClick={() => void deleteSideChat()}
++            >
++              <Trash2Icon />
++            </Button>
++          )}
+           <Button
+             variant="ghost"
+             size="icon-xs"
+-            aria-label={gt`Delete side chat`}
+-            disabled={!canOperate || shell === null || deleting}
+-            onClick={() => void deleteSideChat()}
+-          >
+-            <Trash2Icon />
+-          </Button>
+-          <Button
+-            variant="ghost"
+-            size="icon-xs"
+-            aria-label={gt`Close side chat`}
++            aria-label={props.onStartNewBuddy ? gt`Hide buddy chat` : gt`Close side chat`}
+             onClick={props.onClose}
+           >
+             <XIcon />
+diff --git a/apps/web/src/components/chat/useSideChat.ts b/apps/web/src/components/chat/useSideChat.ts
+index 93c7d395..9c109019 100644
+--- a/apps/web/src/components/chat/useSideChat.ts
++++ b/apps/web/src/components/chat/useSideChat.ts
+@@ -59,6 +59,11 @@ export function useSideChat(input: {
+     readonly modelSelection: ModelSelection | undefined;
+   };
+   readonly onError: (message: string) => void;
++  /** Starts a side chat that keeps this name and shows somewhere other than a tab. */
++  readonly named?: {
++    readonly title: string;
++    readonly show: (threadRef: ScopedThreadRef, threadId: ThreadId) => void;
++  };
+ }) {
+   const m = useMessages();
+   const pendingRef = useRef(false);
+@@ -67,6 +72,7 @@ export function useSideChat(input: {
+   });
+   const forkSideChat = useAtomCommand(threadEnvironment.forkSideChat, { reportFailure: false });
+   const deleteThread = useAtomCommand(threadEnvironment.delete, { reportFailure: false });
++  const updateMetadata = useAtomCommand(threadEnvironment.updateMetadata, { reportFailure: false });
+   const setThreadRuntimeMode = useOrchestrationCommand(threadEnvironment.setRuntimeMode, {
+     reportFailure: false,
+   });
+@@ -137,7 +143,7 @@ export function useSideChat(input: {
+         sourceThreadId: threadRef.threadId,
+         targetThreadId,
+         // oxlint-disable-next-line t3code/no-untranslated-copy -- stored on the server as the thread title, shared by every viewer
+-        title: "Side chat",
++        title: input.named?.title ?? "Side chat",
+       },
+     });
+     if (fork._tag === "Failure") {
+@@ -168,6 +174,18 @@ export function useSideChat(input: {
+         input: { threadId: targetThreadId, onlyIfUnused: true },
+       });
+     };
++    if (input.named) {
++      // Only a rename keeps the name: the first message replaces the one a fork starts with.
++      const renamed = await updateMetadata({
++        environmentId: threadRef.environmentId,
++        input: { threadId: targetThreadId, title: input.named.title },
++      });
++      if (renamed._tag === "Failure") {
++        reportFailure(renamed, m(msg("Could not name the new chat.")));
++        discard();
++        return false;
++      }
++    }
+     if (runtimeMode !== sideChat.runtimeMode) {
+       const mode = await setThreadRuntimeMode({
+         environmentId: threadRef.environmentId,
+@@ -214,6 +232,10 @@ export function useSideChat(input: {
+       if (modelSelection !== undefined) drafts.setModelSelection(targetRef, modelSelection);
+       if (draft !== undefined) drafts.setPrompt(targetRef, draft);
+     }
++    if (input.named) {
++      input.named.show(threadRef, targetThreadId);
++      return true;
++    }
+     openPanel(() => useRightPanelStore.getState().openThread(threadRef, targetThreadId));
+     return true;
+   };
 diff --git a/apps/web/src/components/sidebar/SidebarChrome.tsx b/apps/web/src/components/sidebar/SidebarChrome.tsx
 index 8999090d..c29da8d3 100644
 --- a/apps/web/src/components/sidebar/SidebarChrome.tsx
@@ -186,18 +750,19 @@ index b3f6267a..f558b4ea 100644
      }
    }
 diff --git a/apps/web/src/rightPanelStore.ts b/apps/web/src/rightPanelStore.ts
-index 81e5477c..e7c69d4d 100644
+index 81e5477c..d84885bc 100644
 --- a/apps/web/src/rightPanelStore.ts
 +++ b/apps/web/src/rightPanelStore.ts
-@@ -8,6 +8,7 @@ import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+@@ -8,6 +8,8 @@ import type { ScopedThreadRef } from "@t3tools/contracts/environment";
  import { create } from "zustand";
  import { persist } from "zustand/middleware";
  
++import { showIfBuddy } from "./cowcatbird/buddies";
 +import { withoutFarm } from "./cowcatbird/withoutFarm";
  import { useClosedViewStore } from "./closedViewStore";
  import { createTabMergedStorage } from "./lib/storage";
  import type { LinkedThreadTarget } from "@t3tools/client-runtime/linked-thread";
-@@ -34,6 +35,7 @@ const RIGHT_PANEL_KINDS = [
+@@ -34,6 +36,7 @@ const RIGHT_PANEL_KINDS = [
    "thread",
    "linked-thread",
    "workflow-run",
@@ -205,7 +770,7 @@ index 81e5477c..e7c69d4d 100644
  ] as const;
  export type RightPanelKind = (typeof RIGHT_PANEL_KINDS)[number];
  
-@@ -94,6 +96,7 @@ export type RightPanelSurface =
+@@ -94,6 +97,7 @@ export type RightPanelSurface =
      }
    | { id: "pull-requests"; kind: "pull-requests" }
    | { id: "subagents"; kind: "subagents" }
@@ -213,7 +778,7 @@ index 81e5477c..e7c69d4d 100644
    /**
     * An issue opened in the issues list's shared panel, or beside a thread. Like `pull-request`,
     * the reference lives in the id so several issues can stay open as peer tabs.
-@@ -364,6 +367,8 @@ const singletonSurface = (
+@@ -364,6 +368,8 @@ const singletonSurface = (
        return { id: "subagents", kind };
      case "device":
        return { id: "device", kind };
@@ -222,7 +787,27 @@ index 81e5477c..e7c69d4d 100644
    }
  };
  
-@@ -1831,7 +1836,7 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
+@@ -1208,14 +1214,17 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
+             );
+           }),
+         ),
+-      openThread: (ref, threadId) =>
++      openThread: (ref, threadId) => {
++        // The buddy chat has its own half of the chat area instead of a tab.
++        if (showIfBuddy(rightPanelHostRef(ref), threadId)) return;
+         set((state) =>
+           rightPanelHostRef(ref).threadId === threadId
+             ? state
+             : userAction(state, scopedThreadKey(ref), (current) =>
+                 upsertSurface(current, threadSurface(threadId)),
+               ),
+-        ),
++        );
++      },
+       openLinkedThread: (ref, target) =>
+         set((state) =>
+           userAction(state, scopedThreadKey(ref), (current) => {
+@@ -1831,7 +1840,7 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
        storage: rightPanelStorage,
        partialize: (state) => ({
          byThreadKey: Object.fromEntries(
@@ -293,6 +878,24 @@ index c65ed390..3a60ea57 100644
        {shownTarget?.kind === "server" && !modalOpen ? (
          <ThreadLinkPrompt threadRef={shownTarget.threadRef} />
        ) : null}
+diff --git a/apps/web/src/state/entities.ts b/apps/web/src/state/entities.ts
+index 0aeb18da..d128beb4 100644
+--- a/apps/web/src/state/entities.ts
++++ b/apps/web/src/state/entities.ts
+@@ -298,6 +298,13 @@ export function useQuietThreadShells(live = false): ReadonlyArray<EnvironmentThr
+   );
+ }
+ 
++/** A main chat's side chats; only ids, titles and what they wait for stay current. */
++export function useSideChats(ref: ScopedThreadRef | null): ReadonlyArray<EnvironmentThreadShell> {
++  return useAtomValue(
++    ref === null ? EMPTY_THREAD_SHELLS_ATOM : environmentThreadShells.sideChatsAtom(ref),
++  );
++}
++
+ export function useChildThreadInputs(ref: ScopedThreadRef | null) {
+   return useAtomValue(
+     ref === null ? EMPTY_THREAD_SHELLS_ATOM : environmentThreadShells.childThreadInputsAtom(ref),
 diff --git a/apps/web/src/threadPopoutStore.ts b/apps/web/src/threadPopoutStore.ts
 index d99bf020..4401a681 100644
 --- a/apps/web/src/threadPopoutStore.ts
