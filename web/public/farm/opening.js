@@ -5,7 +5,7 @@
     const page = window.desktopBridge ? location.hash.slice(1) || "/" : location.pathname,
       p = JSON.parse(localStorage.getItem("cowcatbird:picture")),
       shell = document.getElementById("boot-shell");
-    if (page != "/" || !p || !shell) return;
+    if (page != "/" || !p || !shell || localStorage.getItem("cowcatbird:look") != "farm") return;
     const w = innerWidth - p.x,
       h = innerHeight - p.y,
       shape = w / h / (p.w / p.h);

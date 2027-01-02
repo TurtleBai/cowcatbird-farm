@@ -8777,6 +8777,8 @@ function changed(d) {
   return PID.length < MOST && d.projects.some((p) => !PID.includes(p.id));
 }
 let due = 0;
+$("sv").hidden = !farm.simple;
+$("sv").onclick = () => farm.simple();
 $("po").hidden = !farm.popOut;
 $("po").onclick = () => farm.popOut();
 /* what stands here is kept for the next time, once every computer had a moment to connect */

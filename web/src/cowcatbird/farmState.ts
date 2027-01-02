@@ -8,7 +8,7 @@ import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2Pe
 
 import { crewName, type Animal } from "./animals";
 
-type AgentState = "work" | "wait" | "need" | "done" | "idle" | "err" | "limit";
+export type AgentState = "work" | "wait" | "need" | "done" | "idle" | "err" | "limit";
 
 export interface FarmComputer {
   readonly environmentId: string;
@@ -29,7 +29,7 @@ interface FarmMachine {
   readonly ok: boolean;
   readonly seen: number;
 }
-interface FarmAgent {
+export interface FarmAgent {
   readonly id: string;
   readonly parent: string | null;
   readonly name: string;
@@ -40,6 +40,8 @@ interface FarmAgent {
   /** Which of T3's projects it is in, to look up its icon. */
   readonly icon: string;
   readonly st: AgentState;
+  /** It waits for an answer, not for a go-ahead. */
+  readonly question: boolean;
   readonly note: string;
   readonly steps: number;
   readonly since: number;
@@ -51,7 +53,7 @@ interface FarmNews {
   readonly n: string;
   readonly k: Animal;
 }
-interface FarmIsland {
+export interface FarmIsland {
   id: string;
   icon: string;
   name: string;
@@ -65,6 +67,8 @@ interface FarmIsland {
     readonly ok: boolean;
   }[];
   steps: number;
+  /** What its chats finished in the last day. */
+  today: number;
   first: number;
   last: number;
   n: number;
@@ -120,7 +124,7 @@ function agentState(thread: EnvironmentThreadShell, now: number): readonly [Agen
     : ["idle", "Nobody has sent it anything new."];
 }
 
-function parentOf(thread: EnvironmentThreadShell): string | null {
+export function parentOf(thread: EnvironmentThreadShell): string | null {
   if (thread.delegatedFrom) {
     return agentId(thread.delegatedFrom.environmentId, thread.delegatedFrom.threadId);
   }
@@ -145,6 +149,8 @@ export function farmState(input: {
   readonly picked: Readonly<Record<string, Animal>>;
   /** Animals agreed on beforehand, by `crewName` of the computer. */
   readonly crew: Readonly<Record<string, Animal>>;
+  /** What each project finished in the last day, by `agentId` of the project. */
+  readonly finished?: ReadonlyMap<string, number>;
   /** When each computer was last connected, or absent while it is. */
   readonly offlineSince: ReadonlyMap<string, number>;
   readonly now: number;
@@ -176,6 +182,7 @@ export function farmState(input: {
         loose: false,
         at: [],
         steps: 0,
+        today: 0,
         first: Infinity,
         last: 0,
         n: 0,
@@ -184,6 +191,9 @@ export function farmState(input: {
     }
     const island = islands.get(key);
     if (island && project.isScratch) island.loose = true;
+    if (island) {
+      island.today += input.finished?.get(agentId(project.environmentId, project.id)) ?? 0;
+    }
     island?.at.push({
       id: agentId(project.environmentId, project.id),
       machine: home.name,
@@ -236,6 +246,7 @@ export function farmState(input: {
       project,
       icon: agentId(thread.environmentId, thread.projectId),
       st,
+      question: st === "need" && !thread.hasPendingApprovals && thread.hasPendingUserInput,
       note,
       steps: thread.itemCount,
       since: BUSY.has(st)

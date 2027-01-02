@@ -3,6 +3,7 @@ import type { Animal, Crew } from "./animals";
 import { FARM_NAME } from "./CowcatbirdMark";
 import { hangPicture, hasFarmPicture } from "./farmPicture";
 import type { FarmState } from "./farmState";
+import { LOOK_KEY } from "./farmView";
 import type { FarmIcons } from "./ProjectIcons";
 
 export type FarmFeed = FarmState &
@@ -22,6 +23,8 @@ export interface FarmBridge {
   fullChat: () => void;
   pick: (environmentId: string, animal: Animal) => void;
   connect: () => void;
+  /** Swaps the 3D farm for the simple home page. */
+  simple: () => void;
   /** Absent in the pop-out itself. */
   popOut?: () => void;
   /** The farm has the whole page, as it does when T3 opens on it. */
@@ -59,6 +62,7 @@ const UNUSED: FarmBridge = {
   fullChat: nothing,
   pick: nothing,
   connect: nothing,
+  simple: nothing,
   popOut: nothing,
 };
 
@@ -223,6 +227,8 @@ const QUIET_MS = 3_000;
  * ready later, at a moment nobody is typing or clicking.
  */
 export function prepareFarm() {
+  // Most people stay on the simple home page, which should not pay for a 3D one nobody looks at.
+  if (localStorage.getItem(LOOK_KEY) !== "farm") return;
   const path = isElectron ? window.location.hash.slice(1) || "/" : window.location.pathname;
   if (path === "/") return prepare();
   let touched = 0;

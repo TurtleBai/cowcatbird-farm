@@ -85,7 +85,7 @@ index 0933370c..92edd33f 100644
              onAddSideChat={props.onAddSideChat}
              browserAvailable={props.browserAvailable}
 diff --git a/apps/web/src/components/chat/RightPanelSurfaceContent.tsx b/apps/web/src/components/chat/RightPanelSurfaceContent.tsx
-index 5579c782..6b7ec4ba 100644
+index 5579c782..82020c28 100644
 --- a/apps/web/src/components/chat/RightPanelSurfaceContent.tsx
 +++ b/apps/web/src/components/chat/RightPanelSurfaceContent.tsx
 @@ -20,6 +20,7 @@ import type { ShortcutMatchContext } from "../../keybindings";
@@ -101,7 +101,7 @@ index 5579c782..6b7ec4ba 100644
          </Suspense>
        );
 +    case "farm":
-+      return <FarmPanel />;
++      return <FarmPanel threadRef={threadRef} />;
      case "subagents":
        return <ThreadSubagentsPanel key={scopedThreadKey(threadRef)} threadRef={threadRef} />;
      case "thread":

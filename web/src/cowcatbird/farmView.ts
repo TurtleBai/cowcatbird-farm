@@ -8,13 +8,18 @@ import { useMediaQuery } from "../hooks/useMediaQuery";
 import { useAllEnvironmentShellsBootstrapped, useProjects } from "../state/entities";
 import type { ThreadRouteTarget } from "../threadRoutes";
 
+export const LOOK_KEY = "cowcatbird:look";
 const SHARE_KEY = "cowcatbird:share";
 const SHARE_MIN = 0.3;
 const SHARE_MAX = 0.75;
 
 const clampShare = (share: number) => Math.min(SHARE_MAX, Math.max(SHARE_MIN, share));
 
+/** The home page: the simple tiles, or the 3D farm. */
+export type HomeLook = "simple" | "farm";
+
 interface FarmView {
+  readonly look: HomeLook;
   /** The chat the farm opened next to itself, which keeps the farm on screen. */
   readonly besideThreadId: ThreadId | null;
   /** A new chat is on its way, and its id is not known yet. */
@@ -25,10 +30,16 @@ interface FarmView {
 
 /** Where the farm shows in the main window: alone, next to a chat it opened, or not at all. */
 export const useFarmView = create<FarmView>(() => ({
+  look: localStorage.getItem(LOOK_KEY) === "farm" ? "farm" : "simple",
   besideThreadId: null,
   opening: false,
   share: clampShare(Number(localStorage.getItem(SHARE_KEY)) || 0.56),
 }));
+
+export function setHomeLook(look: HomeLook) {
+  localStorage.setItem(LOOK_KEY, look);
+  useFarmView.setState({ look, besideThreadId: null });
+}
 
 export function setFarmShare(share: number) {
   const next = clampShare(share);

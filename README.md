@@ -8,7 +8,12 @@ Every computer is an animal. Every project is its own island. When an agent work
 
 **This is an unofficial fan project. It is not made by, affiliated with, or endorsed by T3 Tools Inc.** T3 Code is their app, and you need it to use the farm for real.
 
-## What you can do
+## Two ways to look at it
+
+- **Simple** is what you see first. On the home page every project is a tile, and every reply finished in the last day adds a bale of hay. In the side panel every chat is a line, and its bale grows while it works. Yellow always means a chat needs you.
+- **3D farm** is the one in the pictures. The button for it is at the top right, and "Simple" brings you back.
+
+## What you can do in the 3D farm
 
 - See who is working, waiting, stuck or done, on all your connected computers.
 - Click an animal to open its chat right next to the farm, and type there as usual.
@@ -53,7 +58,7 @@ You need Git, Node 26 or newer, and the T3 Code desktop app (Windows or Mac).
 
 1. Download this project and run `node build.mjs` in its folder. It gets the source of the T3 Code version you have installed, adds the farm and builds it. The first time takes a few minutes.
 2. In T3 Code, choose **View**, then **Use Custom Frontend**, and pick the new `cowcatbird-ui` folder.
-3. The farm is now the home page. It asks which animal each computer is.
+3. Your projects are now the home page. It asks which animal each computer is.
 
 After T3 Code updates, run `node build.mjs` again. If T3 changed a spot the farm also changes, the script says so and leaves your current screen alone.
 

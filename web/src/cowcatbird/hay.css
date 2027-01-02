@@ -1,0 +1,62 @@
+/* The simple home page and side panel. Plain greys from the theme; yellow only ever means "needs you". */
+[data-hay="root"] {
+  --hay-a: #cdbf98;
+  --hay-b: #b3a47b;
+  --hay-c: #97895f;
+  --hay-line: #8b7d54;
+  --you-a: #f4cb5c;
+  --you-b: #dcae3a;
+  --you-c: #c0922a;
+  --you-line: #a87c1c;
+  --you-ink: #2a2208;
+  --hay-floor: color-mix(in srgb, var(--foreground) 8%, var(--background));
+  --hay-edge: color-mix(in srgb, var(--foreground) 15%, var(--background));
+}
+/* Only whole layers move, never parts of a drawing, so the animals cost next to nothing. */
+[data-hay="bob"] {
+  animation: hay-bob 1.5s ease-in-out infinite;
+}
+[data-hay="jump"] {
+  animation: hay-jump 1.9s ease-in-out infinite;
+}
+[data-hay="spin"] {
+  animation: hay-spin var(--turn) linear infinite;
+}
+[data-hay="drop"] {
+  animation: hay-drop 0.5s cubic-bezier(0.3, 0, 0.3, 1) both;
+}
+@keyframes hay-bob {
+  50% {
+    transform: translateY(-3px);
+  }
+}
+@keyframes hay-jump {
+  0%,
+  50%,
+  86%,
+  100% {
+    transform: none;
+  }
+  68% {
+    transform: translateY(-12px);
+  }
+}
+@keyframes hay-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes hay-drop {
+  from {
+    transform: translateY(-26px);
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-hay="bob"],
+  [data-hay="jump"],
+  [data-hay="spin"],
+  [data-hay="drop"] {
+    animation: none;
+  }
+}

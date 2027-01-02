@@ -1,57 +1,21 @@
-import { presentThreadShell } from "@t3tools/client-runtime/state/shell";
-import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import { useNavigate } from "@tanstack/react-router";
 import { msg, useMessages } from "gt-react";
 import { useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
 
 import { SidebarInset } from "../components/ui/sidebar";
-import { toastManager } from "../components/ui/toast";
 import { WorkspacePageHeader } from "../components/WorkspacePageHeader";
 import { isElectron } from "../env";
-import { useNewThreadHandler } from "../hooks/useHandleNewThread";
-import { useThreadActions } from "../hooks/useThreadActions";
-import { useArchivedThreadSnapshots } from "../lib/archivedThreadsState";
+import { readRightPanelSheetLayout } from "../hooks/useRightPanelSheetLayout";
 import { workspaceAreaProps } from "../lib/workspaceFocus";
-import { useRightPanelStore } from "../rightPanelStore";
-import { appAtomRegistry, subscribeAtomChanges } from "../rpc/atomRegistry";
+import { selectActiveRightPanel, useRightPanelStore } from "../rightPanelStore";
 import { useAllEnvironmentShellsBootstrapped, useProjects } from "../state/entities";
-import { useConnectedEnvironmentIds } from "../state/environments";
-import { environmentPresentations } from "../state/presentation";
-import { environmentProjects } from "../state/projects";
-import { environmentThreadShells, threadEnvironment } from "../state/threads";
-import { useOrchestrationCommand } from "../state/use-orchestration-command";
-import { revealThreadPopout } from "../threadPopoutStore";
-import { buildThreadRouteParams } from "../threadRoutes";
 import { FARM_NAME } from "./CowcatbirdMark";
-import { loadCrew, pickAnimal, readPicked, type Crew } from "./animals";
-import { showFarm, type FarmBridge, type FarmHost } from "./farmHost";
-import { farmState, parseAgentId } from "./farmState";
+import { showFarm, type FarmHost } from "./farmHost";
 import { setFarmShare, useFarmView, type FarmPlace } from "./farmView";
-import { openFarmWindow } from "./farmWindow";
+import { HayLanes } from "./HayLanes";
+import { HayYard } from "./HayYard";
+import { useFarmActions, useLiveFarm } from "./liveFarm";
 import { ProjectIcons, type FarmIcons } from "./ProjectIcons";
-
-const PUSH_EVERY_MS = 1_000;
-const REFRESH_EVERY_MS = 30_000;
-
-// Outlives the page, so an offline computer keeps its "since" time after a visit to a chat.
-const offlineSince = new Map<string, number>();
-const lastConnected = new Map<string, number>();
-
-/** Offline only once an attempt fails: "connecting" keeps whatever the computer was before. */
-function readComputers() {
-  return [...appAtomRegistry.get(environmentPresentations.presentationsAtom)].map(
-    ([environmentId, { connection, entry }]) => {
-      if (connection.phase === "connected") {
-        lastConnected.set(environmentId, Date.now());
-        offlineSince.delete(environmentId);
-      } else if (connection.phase !== "connecting" && !offlineSince.has(environmentId)) {
-        offlineSince.set(environmentId, lastConnected.get(environmentId) ?? 0);
-      }
-      return { environmentId, label: entry.target.label, phase: connection.phase };
-    },
-  );
-}
 
 /** What T3's home route shows: nothing while the chat layout draws the farm there. */
 export function FarmHome({ fallback }: { readonly fallback: ReactNode }) {
@@ -63,6 +27,7 @@ export function FarmHome({ fallback }: { readonly fallback: ReactNode }) {
 /** The farm in the main window, by itself or to the left of the chat it opened. */
 export function FarmPage({ place }: { readonly place: Exclude<FarmPlace, null> }) {
   const share = useFarmView((view) => view.share);
+  const look = useFarmView((view) => view.look);
   const beside = place === "beside";
   return (
     <>
@@ -73,7 +38,11 @@ export function FarmPage({ place }: { readonly place: Exclude<FarmPlace, null> }
         style={beside ? { flex: `0 0 ${share * 100}%`, width: 0 } : undefined}
       >
         {isElectron ? <WorkspacePageHeader electron reserveNativeControls={!beside} /> : null}
-        <FarmFrame beside={beside} />
+        {look === "simple" ? (
+          <HayYard onOpenChat={openBesideLanes} />
+        ) : (
+          <FarmFrame beside={beside} />
+        )}
       </SidebarInset>
       {beside ? <FarmDivider /> : null}
     </>
@@ -107,171 +76,67 @@ function FarmDivider() {
   );
 }
 
-/** The farm in a chat's side panel. The chat you open from it gets the farm beside it too. */
-export function FarmPanel() {
-  return <FarmFrame onOpenChat={(ref) => useRightPanelStore.getState().open(ref, "farm")} />;
+const openLanes = (ref: ScopedThreadRef) => useRightPanelStore.getState().open(ref, "farm");
+
+/** A chat opened from the home page gets the lanes next to it, unless it already shows something there. */
+function openBesideLanes(ref: ScopedThreadRef) {
+  if (readRightPanelSheetLayout(window)) return;
+  if (selectActiveRightPanel(useRightPanelStore.getState().byThreadKey, ref) === null) {
+    openLanes(ref);
+  }
+}
+
+/** The lanes in a chat's side panel. The chat you open from them gets them too. */
+export function FarmPanel({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
+  return <HayLanes current={threadRef} onOpenChat={openLanes} />;
 }
 
 /** The farm in its own window. Whatever it opens shows in the main window, which comes forward. */
 export function FarmWindowFrame() {
-  return <FarmFrame detached />;
+  const look = useFarmView((view) => view.look);
+  return look === "simple" ? <HayYard detached /> : <FarmFrame detached />;
 }
 
 function FarmFrame({
-  onOpenChat,
   detached = false,
   beside,
 }: {
-  readonly onOpenChat?: (ref: ScopedThreadRef) => void;
   readonly detached?: boolean;
   /** Set in the main window only: whether a chat is open next to the farm. */
   readonly beside?: boolean;
 }) {
-  const navigate = useNavigate();
-  const m = useMessages();
-  const startChat = useNewThreadHandler();
-  const { settleThread, archiveThread } = useThreadActions();
-  const interruptTurn = useOrchestrationCommand(threadEnvironment.interruptTurn, {
-    reportFailure: false,
-  });
-  const { snapshots } = useArchivedThreadSnapshots(useConnectedEnvironmentIds());
   const slot = useRef<HTMLDivElement>(null);
   const host = useRef<FarmHost | null>(null);
   const icons = useRef<FarmIcons>({ icons: {}, tile: "" });
-
-  const pushNow = useRef<(() => void) | null>(null);
-  const crew = useRef<Crew | null>(null);
   const openChat = useFarmView((view) => (beside ? view.besideThreadId : null));
   const chatNow = useRef<string | null>(null);
+  const push = useLiveFarm(
+    (state, homes) =>
+      host.current?.send({ ...icons.current, chat: chatNow.current, homes, ...state }),
+    { withArchived: true },
+  );
+  const actions = useFarmActions({ detached, beside, onPicked: push });
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tells the farm's frame which chat is open next to it
   useEffect(() => {
     chatNow.current = openChat;
-    pushNow.current?.();
-  }, [openChat]);
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- feeds the farm's frame from the live stores, at most once a second, without re-rendering
-  useEffect(() => {
-    const push = () => {
-      // Without the agreed animals it would ask about computers it already knows.
-      if (!crew.current) return;
-      host.current?.send({
-        ...icons.current,
-        chat: chatNow.current,
-        homes: crew.current.homes,
-        ...farmState({
-          computers: readComputers(),
-          projects: appAtomRegistry.get(environmentProjects.projectsAtom),
-          threads: appAtomRegistry.get(environmentThreadShells.visibleThreadShellsAtom),
-          archived: snapshots.flatMap(({ environmentId, snapshot }) =>
-            snapshot.threads.map((thread) => presentThreadShell(environmentId, thread)),
-          ),
-          picked: readPicked(),
-          crew: crew.current.animals,
-          offlineSince,
-          now: Date.now(),
-        }),
-      });
-    };
-    pushNow.current = push;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const queue = () => {
-      timer ??= setTimeout(() => {
-        timer = undefined;
-        push();
-      }, PUSH_EVERY_MS);
-    };
-    const stops = [
-      subscribeAtomChanges(environmentPresentations.presentationsAtom, queue),
-      subscribeAtomChanges(environmentProjects.projectsAtom, queue),
-      subscribeAtomChanges(environmentThreadShells.visibleThreadShellsAtom, queue),
-    ];
-    const refresh = setInterval(queue, REFRESH_EVERY_MS);
-    void loadCrew().then((loaded) => {
-      crew.current = loaded;
-      push();
-    });
-    return () => {
-      pushNow.current = null;
-      clearTimeout(timer);
-      clearInterval(refresh);
-      for (const stop of stops) stop();
-    };
-  }, [snapshots]);
+    push();
+  }, [openChat, push]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- puts the farm's frame, which outlives this component, in place and hands it back on unmount
   useLayoutEffect(() => {
     if (!slot.current) return;
-    const shown = showFarm(slot.current, { onReady: () => pushNow.current?.() });
+    const shown = showFarm(slot.current, { onReady: push });
     host.current = shown;
     return () => {
       host.current = null;
       shown.release();
     };
-  }, []);
+  }, [push]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the farm's buttons live in its frame, so they are handed this render's actions
   useLayoutEffect(() => {
-    const failed = (title: string) => toastManager.add({ type: "error", title });
-    const bridge: FarmBridge = {
-      open: (id) => {
-        const ref = threadRefOf(id);
-        if (beside !== undefined) useFarmView.setState({ besideThreadId: ref.threadId });
-        if (detached) {
-          if (revealThreadPopout(ref)) return;
-          void window.desktopBridge?.revealWindow();
-        }
-        onOpenChat?.(ref);
-        void navigate({ to: "/$environmentId/$threadId", params: buildThreadRouteParams(ref) });
-      },
-      start: (id) => {
-        const { environmentId, threadId: projectId } = parseAgentId(id);
-        if (detached) void window.desktopBridge?.revealWindow();
-        if (beside !== undefined) useFarmView.setState({ opening: true });
-        void startChat({
-          environmentId: EnvironmentId.make(environmentId),
-          projectId: ProjectId.make(projectId),
-        })
-          .then((opened) => {
-            if (beside !== undefined && opened) {
-              useFarmView.setState({ besideThreadId: opened.threadId });
-            }
-          })
-          .catch(() => failed(m(msg("Could not start a new chat"))))
-          .finally(() => useFarmView.setState({ opening: false }));
-      },
-      stop: (id) => {
-        const { environmentId, threadId } = threadRefOf(id);
-        void interruptTurn({ environmentId, input: { threadId } }).then((result) => {
-          if (result._tag === "Failure") failed(m(msg("Could not stop it")));
-        });
-      },
-      settle: (id) => {
-        void settleThread(threadRefOf(id)).then((result) => {
-          if (result._tag === "Failure") failed(m(msg("Could not mark it as done")));
-        });
-      },
-      archive: (id) => {
-        void archiveThread(threadRefOf(id)).then((result) => {
-          if (result._tag === "Failure") failed(m(msg("Could not archive it")));
-        });
-      },
-      closeChat: () => {
-        void navigate({ to: "/" }).then(() => useFarmView.setState({ besideThreadId: null }));
-      },
-      fullChat: () => useFarmView.setState({ besideThreadId: null }),
-      pick: (environmentId, animal) => {
-        pickAnimal(environmentId, animal);
-        pushNow.current?.();
-      },
-      connect: () => {
-        if (detached) void window.desktopBridge?.revealWindow();
-        void navigate({ to: "/settings/connections" });
-      },
-      ...(detached ? {} : { popOut: () => openFarmWindow(m) }),
-      front: beside === false,
-    };
-    host.current?.use(bridge);
+    host.current?.use(actions);
   });
 
   return (
@@ -279,7 +144,7 @@ function FarmFrame({
       <ProjectIcons
         onChange={(next) => {
           icons.current = next;
-          pushNow.current?.();
+          push();
         }}
       />
       <div
@@ -290,12 +155,4 @@ function FarmFrame({
       />
     </>
   );
-}
-
-function threadRefOf(id: string): ScopedThreadRef {
-  const { environmentId, threadId } = parseAgentId(id);
-  return {
-    environmentId: EnvironmentId.make(environmentId),
-    threadId: ThreadId.make(threadId),
-  };
 }
